@@ -1,0 +1,375 @@
+#home {
+  text-align: center;
+}
+#modes button {
+  text-indent: 0;
+}
+#previous,
+#message,
+#votes {
+  display: block;
+  margin: 16px auto;
+  color: #ffdf9c;
+  text-shadow: 0 2px 4px #000;
+}
+#message:empty,
+#votes:empty {
+  display: none;
+}
+#roomEntry {
+  margin: auto;
+  width: 72%;
+  display: grid;
+  gap: 14px;
+}
+#roomEntry button,
+#join input {
+  background: #102621ec;
+  border: 1px solid #d6a966;
+  border-radius: 6px;
+  padding: 0.7em;
+  font-size: 19px;
+  color: #ffedbd;
+}
+#roomEntry #create {
+  background: linear-gradient(#f5d194, #c29151);
+  color: #27190e;
+  font-weight: bold;
+}
+#join {
+  display: flex;
+  gap: 8px;
+}
+#join input {
+  min-width: 0;
+  flex: 1;
+  letter-spacing: 0.12em;
+  text-align: center;
+  user-select: text;
+}
+#room {
+  position: fixed;
+  top: 15px;
+  right: 100px;
+  height: 44px;
+  zoom: clamp(0.85, var(--scale), 1.25);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: #081810ec;
+  border: 1px solid #b6976577;
+  padding: 9px 16px;
+  border-radius: 8px;
+  font-size: 14px;
+  white-space: nowrap;
+  z-index: 6;
+}
+#room button {
+  color: #ffce80;
+}
+#room button:hover,
+#previous:hover {
+  color: white;
+}
+body[data-stage='end'] #room {
+  bottom: auto;
+  top: 2%;
+}
+@media (max-aspect-ratio: 1/1) {
+  #home {
+    left: 50%;
+  }
+}
+
+#home .choice button:not(:hover, :focus-visible),
+#finish .back,
+#pausemenu .back,
+#previous,
+#roomEntry #join button,
+#exitCheck button,
+#credits button {
+  background: url(assets/choice0.png) center/100% 100% no-repeat;
+  color: #fff7d7;
+  border: 0;
+  text-shadow: 0 2px 3px #000;
+  filter: brightness(1.17) drop-shadow(0 4px 6px #0009);
+}
+#home .choice button:is(:hover, :focus-visible),
+#finish button.gold,
+#exitCheck #confirmLeave,
+#roomEntry #create {
+  background: url(assets/choice1.png) center/100% 100% no-repeat;
+  color: #281400;
+  border: 0;
+  text-shadow: 0 1px 1px #fff7;
+}
+#previous,
+#roomEntry button,
+#exitCheck button,
+#credits button {
+  font: bold 21px KaiTi;
+  letter-spacing: 0.12em;
+}
+#previous,
+#credits button {
+  width: 180px;
+  height: 44px;
+}
+#roomEntry #join button {
+  width: 32%;
+  padding: 0;
+}
+#join input {
+  border-radius: 0;
+  box-shadow: inset 0 0 14px #000a;
+}
+#pausemenu .back {
+  margin-top: 12px;
+  height: 64px;
+}
+#precision button:not(#vernier)[aria-pressed='false'] {
+  color: #fff;
+  background: radial-gradient(
+    circle,
+    #125949 0%,
+    #07392e 49%,
+    #f4d890 51%,
+    #553a16 59%,
+    transparent 62%
+  );
+}
+#join input::placeholder {
+  color: #e1e9e1;
+}
+#exitCheck {
+  width: min(90vw, 400px);
+  padding: 28px;
+  border: 1px solid #dbb26a;
+  border-radius: 14px;
+  background: linear-gradient(145deg, #143f35, #071c18);
+  color: #fff4d9;
+  box-shadow: 0 18px 64px #0009;
+  text-align: center;
+}
+#exitCheck::backdrop {
+  background: #0009;
+}
+#exitCheck h2 {
+  font: bold 28px KaiTi;
+  margin: 0;
+  color: #ffdf9e;
+}
+#exitCheck p {
+  margin: 18px 0 26px;
+  line-height: 1.65;
+}
+#exitCheck div {
+  display: flex;
+  gap: 14px;
+}
+#exitCheck button {
+  flex: 1;
+  padding: 13px;
+  font-weight: bold;
+}
+#exitCheck button:hover,
+#previous:hover,
+#finish .back:hover,
+#pausemenu .back:hover {
+  filter: brightness(1.25);
+}
+
+/* Leave the original scoreboard centered above the table. */
+#room {
+  top: 13px;
+  right: 102px;
+  height: auto;
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 5px 14px;
+  padding: 8px 12px;
+  font-size: 14px;
+}
+#room span {
+  grid-column: 1/-1;
+  grid-row: 2;
+  text-align: center;
+}
+#room button {
+  font-weight: bold;
+  color: #fff0bc;
+}
+@media (max-width: 860px) {
+  #room {
+    right: 80px;
+    font-size: 12px;
+    gap: 4px 7px;
+    padding: 6px;
+  }
+  #hud .scores {
+    zoom: min(0.76, calc(100vw / 1050px));
+  }
+}
+#hud #hand {
+  bottom: 1.2%;
+}
+#loading::before,
+#loading::after {
+  display: none;
+}
+#loadStatus {
+  position: absolute;
+  top: calc(50% + 110px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(82vw, 360px);
+  font:
+    15px 'Microsoft YaHei',
+    sans-serif;
+  color: #ffebbc;
+  letter-spacing: 1px;
+  font-variant-numeric: tabular-nums;
+}
+#loadStatus output {
+  float: right;
+  font-weight: 600;
+}
+#loadStatus small {
+  display: block;
+  text-align: center;
+  color: #eddfc0;
+  letter-spacing: 0.5px;
+}
+#loadStatus progress {
+  appearance: none;
+  display: block;
+  border: none;
+  height: 7px;
+  width: 100%;
+  margin: 13px 0;
+  border-radius: 9px;
+  overflow: hidden;
+  background: #31483f;
+  accent-color: #f6c36b;
+}
+#loadStatus progress::-webkit-progress-bar {
+  background: #31483f;
+}
+#loadStatus progress::-webkit-progress-value {
+  background: linear-gradient(90deg, #b87d37, #ffe19c);
+  border-radius: 9px;
+}
+#loadStatus progress::-moz-progress-bar {
+  background: #ffd789;
+}
+@media (max-height: 480px) {
+  #loading {
+    background-position:
+      center 20%,
+      center;
+    background-size:
+      200px auto,
+      cover;
+  }
+  #loadStatus {
+    top: 58%;
+  }
+}
+
+#settings {
+  background: linear-gradient(95deg, #020d0bf5, #081e18ab 49%, #04090666);
+  backdrop-filter: blur(5px);
+}
+#pausemenu,
+#exitCheck,
+#credits,
+#room {
+  border: 1px solid #c79f60;
+  border-radius: 2px;
+  background: radial-gradient(ellipse at 50% 0%, #16473b, #071f19 68%, #071613);
+  box-shadow:
+    inset 0 0 0 4px #0a1611,
+    inset 0 0 0 5px #bb934b99,
+    0 14px 52px #0009;
+}
+#pausemenu {
+  width: 462px;
+  padding: 26px 35px 18px;
+  zoom: min(var(--scale), calc(100vh / 810px));
+}
+#pausemenu h2 {
+  font-size: 50px;
+  margin: 0 0 14px;
+}
+#pausemenu .row,
+#pausemenu summary {
+  padding: 12px 10px;
+  font-size: 23px;
+}
+#jazz {
+  padding: 5px 4px 12px;
+  text-align: center;
+  border-bottom: 1px solid #e6bd6b4d;
+}
+#jazz div {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: #021311a6;
+  border-block: 1px solid #bf985366;
+  padding: 5px 3px;
+}
+#jazz button {
+  font: bold 17px KaiTi;
+  letter-spacing: 0;
+  width: 68px;
+  color: #ffe39f;
+  padding: 7px 0;
+}
+#song {
+  font: italic 18px Georgia;
+  flex: 1;
+  color: #fff7df;
+}
+#pausemenu #creditsOpen {
+  padding: 9px 0 2px;
+  color: #e2c691;
+  font: 17px KaiTi;
+}
+#credits {
+  text-align: center;
+  color: #ffedc3;
+  width: min(430px, 92vw);
+  padding: 28px;
+}
+#credits::backdrop {
+  background: #000a;
+}
+#credits h2 {
+  font: bold 32px KaiTi;
+  margin: 0;
+}
+#credits a {
+  display: block;
+  color: #f5cb81;
+  font: italic 18px/1.8 Georgia;
+}
+#credits button {
+  margin: 20px auto 0;
+}
+#room {
+  padding: 10px 15px;
+}
+#exitCheck button {
+  padding: 12px 0;
+}
+@media (max-width: 940px) {
+  #pausemenu {
+    left: 4%;
+  }
+  #room {
+    right: 79px;
+    padding: 8px 11px;
+    font-size: 12px;
+  }
+}

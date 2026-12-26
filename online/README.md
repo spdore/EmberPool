@@ -1,0 +1,28 @@
+# EmberPool web edition
+
+Use Node.js 24. Install the root dependencies with `npm ci` and the server dependency with `npm ci --prefix online`. From the project root run `node online/build.mjs`. Start the server from `online/dist` with `node server.cjs` and open http://127.0.0.1:8080. The build bundles the browser and opponent worker separately and shares the game rules with the server.
+
+Run the following checks from the project root.
+
+- `npm test` checks physics, aiming, rules and AI matches.
+- `node online/test.mjs` opens two Chrome pages against a temporary local server. An optional URL uses an existing deployment. Leave TEST_LOCAL_ASSETS unset for a full network test.
+- `node online/match-test.mjs` runs two full WebSocket matches with accelerated timers on an isolated local server. It checks matching snapshots, votes, switching games and replay.
+
+The room owner chooses the rules and shares the six-digit code. The server accepts shots only from the current seat and computes the result. Browsers animate the accepted shot locally and apply the server snapshot after it stops. The server does not receive local camera controls or trajectory previews. Local display settings are not access controls.
+
+An explicit exit closes the room. A disconnected seat is retained for five minutes. Refreshing the same tab uses its session storage to resume. Active rooms live in process memory and do not survive a server restart. Run a single server instance. The reverse proxy must forward WebSocket upgrades at /play and preserve the browser Origin. By default the example runs on loopback. For a custom hostname, set ORIGIN to the full public HTTP(S) origin before building and pass the same ORIGIN to the server or to Compose. The build uses it for the WebSocket content security policy. Never commit a production environment file.
+
+
+Music by Kevin MacLeod (incompetech.com), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The audio frames are unchanged. The distributed files retain the title, artist and composer tags. Other metadata and artwork were removed. Playback applies volume automation.
+
+- [George Street Shuffle](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1300035)
+- [Night on the Docks - Sax](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100137)
+- [Jazz Brunch](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1700074)
+
+The web impact bank contains trimmed, filtered, level-adjusted mono PCM excerpts at 48 kHz from these CC0 Freesound recordings.
+
+- https://freesound.org/people/ChloePieterse/sounds/763603/
+- https://freesound.org/people/bsumusictech/sounds/62331/
+- https://freesound.org/people/huubjeroen/sounds/218168/
+- https://freesound.org/people/Caitlin_100/sounds/365525/
+- https://freesound.org/people/Caitlin_100/sounds/365477/

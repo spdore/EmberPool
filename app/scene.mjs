@@ -1,0 +1,250 @@
+import {chalkAction} from './chalk.mjs'
+import {lightBake} from './loading.mjs'
+import { createFrame } from './clarity.mjs'
+import { program,link,geometry,pipe,sprites } from './engine/gpu.mjs'
+import { shaderPairs } from './engine/shaders.mjs'
+import { effect } from './engine/effects.mjs'
+import { addBalls,ballData,linearColor } from './engine/balls.mjs'
+import { buildCue,cuePose } from './engine/cue.mjs'
+import { buildTable } from './engine/table.mjs'
+import { buildRoom } from './engine/room.mjs'
+import { pathBuffer } from './engine/paths.mjs'
+import { loadSurfaces,units } from './engine/surfaces.mjs'
+import { projection,rig,writeCamera,pick,onTable,project } from './engine/camera.mjs'
+
+const canvas=document.createElement('canvas')
+document.body.prepend(canvas)
+export const viewport={width:1,height:1}
+const lens=rig(), transform=new Float32Array(16)
+let gl,frame,gpu,active,room,deck,cue,tex,programs,game,ready=false,shotTransform
+const decks=new Map()
+let paths,rubTip,fx
+const green=[linearColor(0x0e605b),linearColor(0x217149)]
+
+function uploadRoom(){
+  const r=buildRoom(), upload=m=>geometry(gl,m)
+  return {shell:r.shell.map(upload),glass:r.glass.map(upload),boards:upload(r.boards),
+    paper:upload(r.paper),cellar:upload(r.cellar),halos:sprites(gl,r.halos),
+    shades:sprites(gl,r.shadows),overhead:upload(r.overhead),bottles:r.bottles}
+}
+function uploadTable(t){
+  if(!decks.has(t.sn)) {
+    const {bed,rails,frame,signs,shades}=buildTable(t)
+    decks.set(t.sn,{bed:geometry(gl,bed,4),rails:geometry(gl,rails,4),
+      frame:geometry(gl,frame,4),signs:geometry(gl,signs),shades:sprites(gl,shades)})
+  }
+  return decks.get(t.sn)
+}
+function compile(){
+  const list={}
+  for(const [name,vertex,fragment] of shaderPairs())list[name]=program(gl,name,vertex,fragment)
+  return list
+}
+function blend(additive=false) {
+  gl.enable(gl.BLEND)
+  gl.depthMask(false)
+  gl.blendFunc(gl.SRC_ALPHA,additive?gl.ONE:gl.ONE_MINUS_SRC_ALPHA)
+}
+function stamp(name,batch) {
+  gpu.quad(programs[name],batch.instances,batch.vao)
+}
+function roomPass(capture=false) {
+  const {draw}=gpu,p=programs
+  gl.enable(gl.CULL_FACE)
+  if(capture)draw(p.fixture,room.overhead)
+  draw(p.floor,room.boards)
+  draw(p.cellar,room.cellar)
+  gl.colorMask(false,false,false,false)
+  for(const group of room.shell)draw(p.depth,group)
+  gl.colorMask(true,true,true,true)
+  gl.depthFunc(gl.EQUAL)
+  gl.depthMask(false)
+  for(const group of room.shell)draw(p.lounge,group)
+  gl.depthFunc(gl.LESS)
+  blend()
+  draw(p.art,room.paper)
+  if(!capture)draw(p.art,deck.signs)
+  for(const group of room.glass)draw(p.glass,group)
+  gl.disable(gl.CULL_FACE)
+  stamp('shade',room.shades)
+  blend(true)
+  stamp('halo',room.halos)
+}
+
+function captureLight(){
+  const size=1024
+  const cube=gl.createTexture(), fbo=gl.createFramebuffer(), depth=gl.createRenderbuffer()
+  const target=gl.TEXTURE_CUBE_MAP
+  gl.activeTexture(gl.TEXTURE0+units.studio)
+  gl.bindTexture(target,cube)
+  gl.texStorage2D(target,11,frame.hdr?gl.RGBA16F:gl.RGBA8,size,size)
+  gl.texParameteri(target,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR)
+  gl.texParameteri(target,gl.TEXTURE_MAG_FILTER,gl.LINEAR)
+  gl.bindTexture(target,null)
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbo)
+  gl.bindRenderbuffer(gl.RENDERBUFFER,depth)
+  gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT24,size,size)
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,depth)
+  gl.viewport(0,0,size,size)
+  gpu.data[35]=1
+  const directions=[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]
+  for(const [i,front] of directions.entries()) {
+    const up=front[1]?[0,0,front[1]]:[0,-1,0]
+    writeCamera(gpu.data,projection([0,.065,0],front,up,1,1))
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_CUBE_MAP_POSITIVE_X+i,cube,0)
+    if(!i && gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('无法创建球房反射贴图')
+    gl.clearColor(.007,.004,.002,1)
+    gl.enable(gl.DEPTH_TEST)
+    gl.depthMask(true)
+    gl.disable(gl.BLEND)
+    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)
+    gpu.begin()
+    roomPass(true)
+  }
+  gpu.data[35]=0
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null)
+  gl.deleteFramebuffer(fbo)
+  gl.deleteRenderbuffer(depth)
+  gl.bindTexture(target,cube)
+  gl.generateMipmap(target)
+  tex.maps.studio={texture:cube,width:size,height:size,bytes:size*size*(frame.hdr?8:4)*8}
+  gl.activeTexture(gl.TEXTURE0)
+  room.overhead.dispose()
+  room.overhead=null
+}
+
+async function prepare() {
+  const bake=lightBake()
+  const pending=compile()
+  gpu=pipe(gl)
+  frame=createFrame(gl,viewport)
+  frame.resize()
+  room=uploadRoom()
+  paths=pathBuffer(gl)
+  rubTip=chalkAction(gl,gpu)
+  cue=geometry(gl,buildCue())
+  const {image,update}=await bake
+  tex=loadSurfaces(gl,image)
+  programs={}
+  for(const [name,p] of Object.entries(pending))programs[name]=link(gl,p,units)
+  shotTransform=gl.getUniformLocation(programs.cue,'transform')
+  fx=gl.getUniformLocation(programs.skill,'fx')
+  update(.88,'生成反射和球面')
+  captureLight()
+  if(game)deck=uploadTable(game.t)
+  update(1,'球房就绪')
+  ready=true
+}
+export async function init() {
+  gl=canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false,
+    powerPreference:'high-performance',premultipliedAlpha:false})
+  if(!gl)throw Error('请启用硬件加速，并使用支持 WebGL 2 的桌面浏览器')
+  canvas.addEventListener('webglcontextlost',e=>{
+    e.preventDefault()
+    ready=false
+    const status=document.querySelector('#loading')
+    status.hidden=false
+    status.textContent='显卡上下文已中断，正在恢复球房…'
+  })
+  canvas.addEventListener('webglcontextrestored',async()=>{
+    const status=document.querySelector('#loading')
+    try {
+      decks.clear()
+      paths.dispose()
+      await prepare()
+      status.hidden=true
+    }catch(e){
+      status.textContent='画面恢复失败 · '+e.message
+      console.error(e)
+    }
+  })
+  await prepare()
+}
+export function rebuild(g) {
+  game=g
+  addBalls(g)
+  paths.reset()
+  if(ready)deck=uploadTable(g.t)
+}
+export function resize(){
+  if(ready)frame.resize()
+}
+window.addEventListener('resize',resize)
+export function render(g,s,delta){
+  if(!ready)return false
+  active=lens(g,s,delta,viewport.width/viewport.height)
+  const {data,draw,quad}=gpu, {w,l,r,baulk,sn}=g.t
+  writeCamera(data,active)
+  data.set([w,l,r,baulk],20)
+  data.set([g.b.length,+sn,s.time,0],32)
+  data.set(green[+sn],36)
+  ballData(g,delta,data)
+  const stick=cuePose(g,s,active,data,transform)
+  const reused=frame.draw(data,deck)
+  gpu.begin()
+  gl.disable(gl.CULL_FACE)
+  const p=programs
+  if(!reused){
+    draw(p.rails,deck.rails)
+    draw(p.bed,deck.bed)
+    draw(p.frame,deck.frame)
+    roomPass()
+    blend()
+    stamp('shade',deck.shades)
+    frame.save()
+  }
+  const damaged=frame.base.tracked
+  if(data[25]!==4) {
+    blend()
+    gl.enable(gl.SCISSOR_TEST)
+    gl.scissor(...frame.base.damage.shade())
+    gl.depthFunc(gl.EQUAL)
+    draw(p.shaftShade,deck.bed)
+    gl.depthFunc(gl.LESS)
+    gl.disable(gl.SCISSOR_TEST)
+  }
+  gl.disable(gl.BLEND)
+  gl.depthMask(true)
+  quad(p.balls,g.b.length)
+  damaged?.balls()
+  blend()
+  quad(p.contact,g.b.length)
+  const pulse=effect(g,s)
+  if(pulse){
+    blend(true)
+    gpu.use(p.skill)
+    gl.uniform4fv(fx,pulse)
+    quad(p.skill,1)
+    damaged?.effect(pulse)
+    blend()
+  }
+  const drawGuide=s.phase==='hand' || (s.phase==='aim' && (s.guide || s.paths))
+  if(drawGuide) {
+    paths.update(g,s)
+    stamp('paths',paths.main)
+    damaged?.guides(paths.main)
+  } else paths.reset()
+  if(stick){
+    gl.enable(gl.CULL_FACE)
+    gpu.use(p.cue)
+    gl.uniformMatrix4fv(shotTransform,false,transform)
+    draw(p.cue,cue)
+    damaged?.shaft()
+    gl.disable(gl.CULL_FACE)
+  }
+  if(drawGuide && paths.top.instances){
+    gl.disable(gl.DEPTH_TEST)
+    stamp('paths',paths.top)
+    damaged?.guides(paths.top)
+  }
+  if(s.phase==='aim' && s.time-s.chalkAt<1.18){
+    rubTip(s.time-s.chalkAt,viewport.width,viewport.height)
+    damaged?.all()
+  }
+  frame.finish()
+  return true
+}
+export const canRender=()=>ready && frame.ready()
+export function submitted(){frame.submit()}
+export const world=(x,y,height=0)=>active?onTable(active,viewport,x,y,height):null
+export const pickAim=(g,x,y)=>active?pick(active,viewport,g,x,y):null

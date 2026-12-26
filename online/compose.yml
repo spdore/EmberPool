@@ -1,0 +1,19 @@
+services:
+  emberpool-web:
+    image: node:24-bookworm-slim
+    command: ["node", "server.cjs"]
+    working_dir: /srv
+    volumes:
+      - ./server.cjs:/srv/server.cjs:ro
+      - ./public:/srv/public:ro
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      HOST: 0.0.0.0
+      ORIGIN: "${ORIGIN:-http://127.0.0.1:8080}"
+    user: node
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    cpus: 0.75

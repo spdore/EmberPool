@@ -1,0 +1,65 @@
+// Offline asset compiler. The native executable contains no browser runtime.
+import fs from 'node:fs'
+import { buildRoom } from '../app/engine/room.mjs'
+import { buildTable } from '../app/engine/table.mjs'
+import { buildCue } from '../app/engine/cue.mjs'
+import { chalkMeshes } from '../app/chalk.mjs'
+import { attributes } from '../app/engine/instances.mjs'
+import { bounds } from '../app/engine/bounds.mjs'
+import { table } from '../app/game.mjs'
+
+const out='work/native'
+fs.mkdirSync(out,{recursive:true})
+const entries=new Map()
+const binary=a=>Buffer.from(a.buffer,a.byteOffset,a.byteLength)
+function add(name,buffer) {
+  if(entries.has(name)||name.length>=28)throw Error(name)
+  entries.set(name,buffer)
+}
+function mesh(name,m,instances=1) {
+  const {data,indices,count}=m.finish()
+  if(indices.BYTES_PER_ELEMENT!==2)throw Error('16 bit index budget: '+name)
+  const n=m.records?.length||0
+  const header=new Uint32Array([count,indices.length,instances,n])
+  const parts=[binary(header),binary(data),binary(indices),Buffer.alloc(-indices.byteLength&3)]
+  if(n)parts.push(binary(attributes(m.records)),binary(bounds(m,name==='bottles')))
+  add(name,Buffer.concat(parts))
+}
+function stamps(name,s) {add(name,binary(new Float32Array(s)))}
+const room=buildRoom()
+for(const name of ['shell','glass'])room[name].forEach((m,k)=>mesh(name+k,m))
+mesh('bottles',room.cellar)
+for(const name of ['boards','paper','overhead'])mesh(name,room[name])
+stamps('roomShades',room.shadows)
+stamps('glow',room.halos)
+mesh('cue',buildCue())
+const chalk=chalkMeshes()
+mesh('block',chalk.block)
+mesh('tip',chalk.cue)
+for(const sn of [0,1]){
+  const t=table(!!sn)
+  const deck=buildTable(t)
+  for(const name of ['bed','rails','frame','signs'])mesh(name+sn,deck[name],name==='signs'?1:4)
+  stamps('deckShades'+sn,deck.shades)
+}
+const shaders=fs.readFileSync(out+'/entries.txt','ascii').trim().split(/\s+/).map(n=>n+'.cso').sort()
+if(!shaders.length)throw Error('Compile native shaders first')
+for(const name of shaders)add(name.slice(0,-4),fs.readFileSync(out+'/shaders/'+name))
+for(const name of ['numbers','artwork','labels','scratches'])add(name,fs.readFileSync(out+'/art/'+name+'.png'))
+for(const name of ['indirect','crest','gauge','score','button','angle','eight','reds','choice0','choice1','spinrim','strike'])
+  add(name,fs.readFileSync('app/assets/'+name+'.png'))
+
+const bin=[Buffer.from('EMBER02\0')]
+for(const [name,buf] of entries) {
+  const header=Buffer.alloc(32)
+  header.write(name)
+  header.writeUInt32LE(buf.length,28)
+  bin.push(header,buf,Buffer.alloc(-buf.length&7))
+}
+const data=Buffer.concat(bin)
+fs.writeFileSync(out+'/ember.pak',data)
+fs.writeFileSync(out+'/assets.rc',
+  '1 ICON "app/assets/pool.ico"\n20 RCDATA "work/native/ember.pak"\n')
+fs.writeFileSync(out+'/catalog.h',
+  '#define SHELL_COUNT '+room.shell.length+'\n#define GLASS_COUNT '+room.glass.length+'\n')
+console.log(entries.size+' entries, '+data.length+' bytes')

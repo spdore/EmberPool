@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' data: blob:; img-src 'self' data: blob:">
+<title>余烬台球 · Ember 2.0</title>
+<link rel="stylesheet" href="style.css">
+<body data-stage="loading">
+<div class="veil"></div><div class="border"><i></i><i></i><i></i><i></i></div>
+<button class="circle" id="gear" title="设置  Esc">
+<svg viewBox="0 0 24 24"><path d="M10 2h4l.65 2.45 2.35 1.4 2.48-.65 2 3.4-1.83 1.86v3.08l1.83 1.86-2 3.4-2.48-.65-2.35 1.4L14 22h-4l-.65-2.45L7 18.15l-2.48.65-2-3.4 1.83-1.86v-3.08L2.52 8.6l2-3.4L7 5.85l2.35-1.4Z"/><circle cx="12" cy="12" r="3.6"/></svg></button>
+<output id="fps" aria-live="off" hidden></output>
+<section id="home" hidden>
+ <div class="brand"><svg viewBox="0 0 46 46"><path d="M6 42 38 4M40 42 8 4 M3 37l5 4m30 0 5-4"/><circle cx="23" cy="10" r="5"/></svg> Ember</div>
+ <h1>余烬台球</h1>
+ <div class="choice">
+  <button id="eight"><i class="eight">8</i> 中式八球</button>
+  <button id="skill"><i class="star">✦</i> 绝技八球</button>
+  <button id="snooker"><i class="reds"></i> 斯诺克</button>
+ </div>
+</section>
+<section id="hud" hidden>
+ <section id="skills" hidden aria-label="绝技八球">
+  <div id="energy"></div><div id="cards"></div><output id="skillInfo"></output>
+ </section>
+ <div class="scores"><span id="human"><strong>玩家</strong><i></i><b>0</b></span><div id="target"></div><span id="cpu"><b>0</b><i></i><strong>电脑</strong></span></div>
+ <button id="cam" class="circle" title="切换视角  V"><svg viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="m3 6 3 3m15-3-3 3M3 18l3-3m15 0 3 3"/><circle cx="12" cy="12" r="1.6"/></svg></button>
+ <button id="resetCam" class="circle" title="镜头回正 · R" aria-label="镜头回正"><svg viewBox="0 0 24 24"><path d="M4 10a8.25 8.25 0 1 1 1.2 7M4 4v6h6"/><circle cx="12" cy="12" r="2"/></svg></button>
+ <div id="toast" hidden></div>
+ <div id="play" hidden>
+  <div id="precision" role="group" aria-label="瞄准精度">
+   <button id="coarse" title="粗调 · F" aria-pressed="true">粗</button>
+   <button id="vernier" title="左右拖动瞄准 · 滚轮逐格调整" aria-label="瞄准刻度轮"><i></i></button>
+   <button id="fine" title="细调 · F" aria-pressed="false">细</button>
+  </div>
+  <button id="chalk" title="擦巧粉 · C" aria-label="擦巧粉"><svg viewBox="0 0 48 48">
+   <defs><radialGradient id="powder"><stop stop-color="#285176"/><stop offset=".56" stop-color="#388ebb"/><stop offset="1" stop-color="#8ad6eb"/></radialGradient></defs>
+   <path fill="#153957" d="M5 15 25 24 43 14 42 34 23 44 6 35Z"/><path fill="#296a8c" d="M5 15 25 24 23 44 6 35Z"/>
+   <path fill="url(#powder)" d="M5 15 23 5 43 14 25 24Z"/><ellipse fill="#204767" stroke="#67b1d6" cx="24" cy="14" rx="8" ry="4"/>
+   <path d="m12 29 3-3 3 6-3 3Z" fill="#f5d994" stroke-width=".6"/></svg></button>
+  <div id="english">
+   <button id="spin" title="击球点 · 拖动调节，双击复位"><em></em></button>
+   <label id="lift" title="抬杆 / 扎杆  Q E"><svg viewBox="0 0 48 30"><path d="M4 25h40M8 24a29 29 0 0 1 9-19" stroke-dasharray="2 3"/><path id="stick" d="M4 24h31" stroke-width="3"/><circle cx="40" cy="22" r="3"/></svg><output></output><input type="range" min="0" max="76" value="0" id="elevation" aria-label="抬杆角度"></label>
+  </div>
+  <div id="powerbar"><output id="percent"></output><input id="power" aria-label="力度" type="range" min="3" max="100"><button id="fire" title="击球 · 按住空格蓄力，松开出杆"><svg viewBox="0 0 36 36"><circle cx="23" cy="13" r="6"/><path d="m4 32 13-13M2 29l5 5m19-30 1-3m5 9 3-1m-5-3 3-3"/></svg></button></div>
+ </div>
+ <div id="hand" hidden>点击台面摆放母球 <button id="ready">确认</button></div>
+</section>
+<section id="finish" class="panel" hidden><h2></h2><p></p><button id="again" class="gold">再来一局</button><button class="back">返回球房</button></section>
+<dialog id="settings" class="panel">
+ <div id="pausemenu"><h2>球房设置</h2><button class="close" title="关闭">继续游戏</button>
+ <label class="row">音量<input type="range" id="volume" min="0" max="100"></label>
+ <label class="row">巧粉引导线<input type="checkbox" id="guide"></label>
+ <label class="row">出杆镜头<select id="shotView"><option value="pull">顺杆拉远</option><option value="stay">保持机位</option><option value="wide">侧面全景</option></select></label>
+ <label class="row">全屏<input type="checkbox" id="full"></label>
+ <details><summary>操作快捷键</summary>
+ <dl><dt>左键拖动 / ← →</dt><dd>瞄准 / 逐格调整</dd><dt>F / 按住 Shift</dt><dd>切换粗细 / 临时细调</dd><dt>C / 蓝色巧粉</dt><dd>擦杆头</dd><dt>右键拖动 / 滚轮</dt><dd>环视或平移 / 缩放</dd>
+ <dt>V / R / H</dt><dd>俯视 / 回正 / 贴台</dd><dt>单击球 / 台面</dt><dd>瞄球心 / 指方向</dd>
+ <dt>B / G</dt><dd>切换出杆镜头 / 人机预演</dd>
+ <dt>↑ ↓ / 回车</dt><dd>力度 / 击球</dd><dt>按住空格</dt><dd>蓄力，松开击球</dd>
+ <dt>W A S D / 双击白球控件</dt><dd>击球点 / 居中</dd>
+ <dt>Q E / X</dt><dd>抬杆角度 / 复位</dd><dt>F3</dt><dd>显示或隐藏帧率</dd><dt>Esc / F11</dt><dd>设置 / 全屏</dd></dl>
+ </details>
+ <button class="back">返回球房</button><button id="quit">退出游戏</button></div>
+</dialog>
+<div id="loading">◆</div>
+<script src="bundle.js"></script>
+</body></html>
