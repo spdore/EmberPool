@@ -7,26 +7,23 @@ const base=oak(0x351d15,.83,.34)
 const rubber=finish(0x100e0d,.92), well=finish(0x040305,1,0,17)
 const thread=finish(0xceaa72,.58)
 
-// One quarter of the cloth. Join both circular cuts to the outer rectangle
-// and include its exact corners so adjacent quadrants share the same edges.
+// Keep the full circular profile, but confine its fan to the pocket.
+// Extending every thin triangle to the table centre wastes fragment quads.
 function cut(mesh,m,p,x0,x1,z0,z1,half) {
-  const steps=half?96:192
-  const angles=[]
-  for(let i=0;i<=steps;i++) angles.push((half?PI:2*PI)*i/steps)
-  for(const x of [x0,x1]) for(const z of [z0,z1]) {
-    const a=atan2(z-p.z,x-p.x)
-    angles.push(a<0?a+2*PI:a)
+  const vertex=(x,z)=>mesh.vertex(m,x,0,z,0,1,0)
+  const corners=[vertex(x1,z1),vertex(x0,z1),vertex(x0,z0),vertex(x1,z0)]
+  const r=p.R+.009, quarter=48, steps=(half?2:4)*quarter
+  const first=vertex(p.x+r,p.z)
+  let prev=first
+  for(let i=0;i<steps;i++){
+    const k=Math.floor(i/quarter)
+    if(i%quarter===0)mesh.tri(corners[k],corners[(k+3)%4],prev)
+    const a=(i+1)*PI/(2*quarter)
+    const next=i+1===4*quarter?first:vertex(p.x+cos(a)*r,p.z+sin(a)*r)
+    mesh.tri(corners[k],prev,next)
+    prev=next
   }
-  angles.sort((a,b)=>a-b)
-  const rows=[]
-  for(const a of angles) {
-    const dx=cos(a), dz=sin(a), r=p.R+.009
-    const tx=abs(dx)<1e-8?Infinity:((dx>0?x1:x0)-p.x)/dx
-    const tz=abs(dz)<1e-8?Infinity:((dz>0?z1:z0)-p.z)/dz
-    const d=min(tx,tz)
-    rows.push([[p.x+dx*r,0,p.z+dz*r],[p.x+dx*d,0,p.z+dz*d],[0,1,0]])
-  }
-  mesh.strip(m,rows,true)
+  if(half)mesh.tri(corners[2],corners[1],prev)
 }
 
 function cushion(mesh,m,[a,b,c,d],r) {
@@ -160,12 +157,19 @@ export function buildTable(t) {
   const band=finish(sn?0x226942:0x105f57,.91,0,5,1.32)
   const middle=t.pockets.find(p=>p.x>0 && !p.z)
   const corner=t.pockets.find(p=>p.x>0 && p.z>0)
-  cut(bed,cloth,middle,0,w+.101,0,l*.5,true)
-  cut(bed,cloth,corner,0,w+.101,l*.5,l+.101,false)
+  const inner=w-.08, mid=.09, far=l-.08, outer=w+.101, endZ=l+.101
+  for(const [x0,x1,z0,z1] of [[0,inner,0,mid],[0,inner,mid,far],
+    [0,inner,far,endZ],[inner,outer,mid,far]]){
+    const k=bed.count
+    for(const [x,z] of [[x0,z0],[x0,z1],[x1,z1],[x1,z0]])bed.vertex(cloth,x,0,z,0,1,0)
+    bed.quad(k,k+1,k+2,k+3)
+  }
+  cut(bed,cloth,middle,inner,outer,0,mid,true)
+  cut(bed,cloth,corner,inner,outer,far,endZ,false)
   cushion(rails,band,[[w,side],[w,l-gap],[w+.056,l-gap+.041],[w+.056,side-.012]],r)
   cushion(rails,band,[[0,l],[w-gap,l],[w-gap+.041,l+.056],[0,l+.056]],r)
   frame.box(wood,w+.093,.014,l/2,.087,.077,l-.158,.006,3)
-  frame.box(end,(w-.079)/2,.014,l+.093,w-.079,.077,.087,.006,3)
+  frame.box(end,(w-.079)/2,.014,l+.093,w-.079,.077,.087,.006,3,true)
   frame.box(brass,w+.127,.0527,l/2,.002,.0005,l-.183)
   frame.box(brass,(w-.09)/2,.0527,l+.127,w-.09,.0005,.002)
   frame.box(black,w+.055,.05,l/2,.002,.005,l-.153)

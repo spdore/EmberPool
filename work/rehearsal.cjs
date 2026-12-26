@@ -16,7 +16,7 @@ window.project=(x,z,y=0)=>project(active,viewport,x,z,y)
 const test = `
 import { scratches, labels, artwork, numbers } from './engine/paint.mjs'
 window.paintMaterial=name=>({scratches,labels,artwork,numbers})[name]().toDataURL()
-window.debugGame=()=>({g,s,panel,render,start,stage,fire,opponent,rotateAim})
+window.debugGame=()=>({g,s,panel,render,start,stage,fire,opponent,rotateAim,zoomLimits})
 window.readAim=()=>[s.aim,s.pitch,s.fine,g.chalk,s.time]
 window.pose=(mode)=>{
  const z=g.t.l;Object.assign(g.cue,{x:-.42,z:z-.063})

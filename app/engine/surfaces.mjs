@@ -37,6 +37,12 @@ vec3 textiles(vec2 p){
   vec4 high=noiseAt(p,vec2(2048.));
   float linen=177.+noiseAt(p,vec2(7.)).r*3.+noiseAt(p,vec2(128.)).b*3.+noiseAt(p,vec2(500.)).r*4.+high.a*9.
     +cos((q.x+q.y)*pi*.5)*5.+sin((q.x-q.y)*pi*.5)*4.;
+  // Bake the broad nap into the 2K cloth before mip generation. This
+  // preserves both scales of weave without a third anisotropic lookup.
+  vec2 threads=p*352.;
+  float nap=noiseAt(p,vec2(282.,352.)).a;
+  float twill=cos((threads.x+threads.y)*pi*.5)*sin((threads.x-threads.y)*pi*.25);
+  linen*=1.+.014*nap+.012*twill;
   float plaster=148.+noiseAt(p,vec2(6.)).a*9.+noiseAt(p,vec2(24.)).b*6.+noiseAt(p,vec2(200.)).g*6.+noiseAt(p,vec2(900.)).g*9.+high.r*8.;
   float ash=.64*noiseAt(p,vec2(12.,350.)).a+.25*noiseAt(p,vec2(57.,922.)).b+.32*noiseAt(p,vec2(6.,36.)).r;
   float sweep=cos((q.y+11.*noiseAt(p,vec2(3.,9.)).b)*pi/53.)+.4*noiseAt(p,vec2(12.,48.)).g;
@@ -72,11 +78,25 @@ vec2 heightPair(vec2 p){
 }
 void main(){
   if(layer==2){material=vec4(textiles(st),1.); return;}
-  float magnitude=layer==1?.39:layer==3?.82:layer==4?.47:.8;
-  vec2 dx=vec2(layer==1?1./2048.:1./1024.,0.);
-  float sx=heightPair(st-dx).x-heightPair(st+dx).x;
-  float sy=heightPair(st+dx.yx).x-heightPair(st-dx.yx).x;
-  material=vec4(.5+.498*magnitude*vec2(sx,sy),heightPair(st).y,layer==1?oak(st):1.);
+  // Two UNORM8 channels store signed height in [-4,4] with enough
+  // precision to form the final 8-bit normal, even without float targets.
+  vec2 field=heightPair(st);
+  float h=255.*(.5+field.x*.125);
+  material=vec4(floor(h)/255.,fract(h),field.y,layer==1?oak(st):1.);
+}`
+
+// Evaluate each procedural height just once. Neighbour differences use
+// the same wrapped texels on either side of a tile seam.
+const normals=`
+in vec2 st;
+uniform sampler2D heights;
+uniform float gain;
+out vec4 material;
+void main(){
+  vec2 dx=textureOffset(heights,st,ivec2(-1,0)).rg-textureOffset(heights,st,ivec2(1,0)).rg;
+  vec2 dy=textureOffset(heights,st,ivec2(0,1)).rg-textureOffset(heights,st,ivec2(0,-1)).rg;
+  vec2 decode=vec2(8.,8./255.);
+  material=vec4(.5+gain*vec2(dot(dx,decode),dot(dy,decode)),texture(heights,st).ba);
 }`
 
 export function loadSurfaces(gl,light) {
@@ -105,6 +125,7 @@ export function loadSurfaces(gl,light) {
     if(img instanceof HTMLCanvasElement)img.width=img.height=1
   }
   const build=program(gl,'材质生成',fullScreen,buildSource)
+  const relief=program(gl,'材质法线',fullScreen,normals)
   const noise=bind(11)
   const data=new Uint32Array(1024*1024)
   let s=4521
@@ -127,22 +148,42 @@ export function loadSurfaces(gl,light) {
   gl.disable(gl.BLEND)
   gl.disable(gl.CULL_FACE)
   gl.disable(gl.DITHER)
+  const scratch=bind(13)
+  gl.texParameteri(target,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
+  gl.texParameteri(target,gl.TEXTURE_MAG_FILTER,gl.NEAREST)
+  const gradient=link(gl,relief,{heights:13})
+  const gain=gl.getUniformLocation(gradient,'gain')
   const id=link(gl,build,{noiseField:11,scars:12})
   const layer=gl.getUniformLocation(id,'layer')
-  for(const name of ['timber','fibre','weave','leather','resin']) {
+  let scratchSize=0
+  for(const [name,magnitude] of [['timber',.39],['fibre',0],['weave',.82],['leather',.47],['resin',.8]]) {
     const size=units[name]<3?2048:1024
+    if(scratchSize!==size){
+      gl.activeTexture(gl.TEXTURE0+13)
+      gl.texImage2D(target,0,gl.RGBA8,size,size,0,gl.RGBA,gl.UNSIGNED_BYTE,null)
+      scratchSize=size
+    }
     const texture=bind(units[name])
     gl.texStorage2D(target,1+Math.log2(size),gl.RGBA8,size,size)
-    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,target,texture,0)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,target,magnitude?scratch:texture,0)
     gl.viewport(0,0,size,size)
+    gl.useProgram(id)
     gl.uniform1i(layer,units[name])
     gl.drawArrays(gl.TRIANGLES,0,3)
+    if(magnitude){
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,target,texture,0)
+      gl.useProgram(gradient)
+      gl.uniform1f(gain,.498*magnitude)
+      gl.drawArrays(gl.TRIANGLES,0,3)
+    }
     complete(name,texture,size,size)
   }
   gl.bindFramebuffer(gl.FRAMEBUFFER,null)
   gl.deleteFramebuffer(fbo)
   gl.deleteTexture(noise)
   gl.deleteTexture(mask)
+  gl.deleteTexture(scratch)
+  gl.deleteProgram(gradient)
   gl.deleteProgram(id)
   upload('baked',light,gl.RGBA8,true)
   upload('labels',labels())

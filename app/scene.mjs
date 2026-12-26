@@ -8,6 +8,7 @@ import { addBalls,ballData,linearColor } from './engine/balls.mjs'
 import { buildCue,cuePose } from './engine/cue.mjs'
 import { buildTable } from './engine/table.mjs'
 import { buildRoom } from './engine/room.mjs'
+import { frustum } from './engine/bounds.mjs'
 import { pathBuffer } from './engine/paths.mjs'
 import { loadSurfaces,units } from './engine/surfaces.mjs'
 import { projection,rig,writeCamera,pick,onTable,project } from './engine/camera.mjs'
@@ -18,13 +19,14 @@ export const viewport={width:1,height:1}
 const lens=rig(), transform=new Float32Array(16)
 let gl,frame,gpu,active,room,deck,cue,tex,programs,game,ready=false,shotTransform
 const decks=new Map()
+const planes=new Float32Array(24)
 let paths,rubTip,fx
 const green=[linearColor(0x0e605b),linearColor(0x217149)]
 
 function uploadRoom(){
   const r=buildRoom(), upload=m=>geometry(gl,m)
   return {shell:r.shell.map(upload),glass:r.glass.map(upload),boards:upload(r.boards),
-    paper:upload(r.paper),cellar:upload(r.cellar),halos:sprites(gl,r.halos),
+    paper:upload(r.paper),cellar:geometry(gl,r.cellar,1,true),halos:sprites(gl,r.halos),
     shades:sprites(gl,r.shadows),overhead:upload(r.overhead),bottles:r.bottles}
 }
 function uploadTable(t){
@@ -50,6 +52,11 @@ function stamp(name,batch) {
 }
 function roomPass(capture=false) {
   const {draw}=gpu,p=programs
+  frustum(gpu.data,planes)
+  room.boards.cull(planes)
+  room.cellar.cull(planes)
+  for(const group of room.shell)group.cull(planes)
+  for(const group of room.glass)group.cull(planes)
   gl.enable(gl.CULL_FACE)
   if(capture)draw(p.fixture,room.overhead)
   draw(p.floor,room.boards)
@@ -142,6 +149,10 @@ export async function init() {
   canvas.addEventListener('webglcontextlost',e=>{
     e.preventDefault()
     ready=false
+    // Stop pending forecasts before a new context owns the canvas.
+    // Old WebGL handles cannot be deleted after restoration.
+    paths?.dispose()
+    decks.clear()
     const status=document.querySelector('#loading')
     status.hidden=false
     status.textContent='显卡上下文已中断，正在恢复球房…'
@@ -149,8 +160,6 @@ export async function init() {
   canvas.addEventListener('webglcontextrestored',async()=>{
     const status=document.querySelector('#loading')
     try {
-      decks.clear()
-      paths.dispose()
       await prepare()
       status.hidden=true
     }catch(e){
@@ -176,12 +185,21 @@ export function render(g,s,delta){
   const {data,draw,quad}=gpu, {w,l,r,baulk,sn}=g.t
   writeCamera(data,active)
   data.set([w,l,r,baulk],20)
-  data.set([g.b.length,+sn,s.time,0],32)
+  data.set([g.b.length,+sn,0,0],32)
   data.set(green[+sn],36)
   ballData(g,delta,data)
   const stick=cuePose(g,s,active,data,transform)
-  const reused=frame.draw(data,deck)
-  gpu.begin()
+  const drawGuide=s.phase==='hand' || (s.phase==='aim' && (s.guide || s.paths))
+  if(drawGuide)paths.update(g,s)
+  else paths.reset()
+  const pulse=effect(g,s)
+  const chalking=s.phase==='aim' && s.time-s.chalkAt<1.18
+  const reused=frame.draw(data,deck,stick?transform:null,drawGuide?paths:null,!!pulse||chalking)
+  gpu.begin(!frame.base.repeated)
+  if(frame.base.repeated){
+    frame.finish()
+    return true
+  }
   gl.disable(gl.CULL_FACE)
   const p=programs
   if(!reused){
@@ -208,8 +226,11 @@ export function render(g,s,delta){
   quad(p.balls,g.b.length)
   damaged?.balls()
   blend()
+  // From high above the table the 0.15 mm shadow offset can round to
+  // the same depth as the cloth. Keep those samples on the cloth.
+  gl.depthFunc(gl.LEQUAL)
   quad(p.contact,g.b.length)
-  const pulse=effect(g,s)
+  gl.depthFunc(gl.LESS)
   if(pulse){
     blend(true)
     gpu.use(p.skill)
@@ -218,12 +239,10 @@ export function render(g,s,delta){
     damaged?.effect(pulse)
     blend()
   }
-  const drawGuide=s.phase==='hand' || (s.phase==='aim' && (s.guide || s.paths))
   if(drawGuide) {
-    paths.update(g,s)
     stamp('paths',paths.main)
     damaged?.guides(paths.main)
-  } else paths.reset()
+  }
   if(stick){
     gl.enable(gl.CULL_FACE)
     gpu.use(p.cue)
@@ -237,7 +256,7 @@ export function render(g,s,delta){
     stamp('paths',paths.top)
     damaged?.guides(paths.top)
   }
-  if(s.phase==='aim' && s.time-s.chalkAt<1.18){
+  if(chalking){
     rubTip(s.time-s.chalkAt,viewport.width,viewport.height)
     damaged?.all()
   }

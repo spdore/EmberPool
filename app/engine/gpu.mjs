@@ -1,5 +1,6 @@
 import { stride } from './mesh.mjs'
 import { attributes, recordSize } from './instances.mjs'
+import { visibleSet } from './bounds.mjs'
 
 export const frameFloats=4*(10+22*3)
 export const frameSource=`
@@ -67,7 +68,26 @@ function attribute(gl,location,n,type,normalized,stride,offset,divisor=0){
   if(divisor)gl.vertexAttribDivisor(location,divisor)
 }
 
-export function geometry(gl,mesh,instances=1) {
+function instanceBatch(gl,mesh,buffer,bottles) {
+  const visible=visibleSet(mesh,bottles)
+  const source=new Uint32Array(attributes(mesh.records).buffer)
+  const packed=new Uint32Array(source.length)
+  const rowWords=recordSize/4
+  return function cull(planes){
+    if(visible.update(planes) && visible.count){
+      let dst=0
+      for(let i=0;i<visible.count;i++){
+        const start=visible.indices[i]*rowWords
+        for(let j=start;j<start+rowWords;j++)packed[dst++]=source[j]
+      }
+      gl.bindBuffer(gl.ARRAY_BUFFER,buffer)
+      gl.bufferData(gl.ARRAY_BUFFER,packed,gl.DYNAMIC_DRAW,0,dst)
+    }
+    this.active=visible.count
+  }
+}
+
+export function geometry(gl,mesh,instances=1,bottles=false) {
   const {data,indices,count}=mesh.finish()
   const vao=gl.createVertexArray()
   const buffers=[]
@@ -84,9 +104,13 @@ export function geometry(gl,mesh,instances=1) {
   attribute(gl,2,2,gl.FLOAT,false,stride,20)
   attribute(gl,3,4,gl.UNSIGNED_BYTE,true,stride,28)
   attribute(gl,4,4,gl.UNSIGNED_BYTE,false,stride,32)
+  let cull
   if(mesh.records){
     instances=mesh.records.length
-    upload(gl.ARRAY_BUFFER,attributes(mesh.records))
+    const buffer=gl.createBuffer()
+    buffers.push(buffer)
+    gl.bindBuffer(gl.ARRAY_BUFFER,buffer)
+    cull=instanceBatch(gl,mesh,buffer,bottles)
     attribute(gl,5,4,gl.FLOAT,false,recordSize,0,1)
     attribute(gl,6,4,gl.FLOAT,false,recordSize,16,1)
     attribute(gl,7,4,gl.UNSIGNED_BYTE,true,recordSize,32,1)
@@ -95,7 +119,7 @@ export function geometry(gl,mesh,instances=1) {
   upload(gl.ELEMENT_ARRAY_BUFFER,indices)
   gl.bindVertexArray(null)
   const type=indices.BYTES_PER_ELEMENT===2?gl.UNSIGNED_SHORT:gl.UNSIGNED_INT
-  return {vao,count,num:indices.length,type,instances,
+  return {vao,count,num:indices.length,type,instances,active:instances,cull,
     bytes:data.byteLength+indices.byteLength+(mesh.records?instances*recordSize:0),
     dispose(){
       for(const b of buffers)gl.deleteBuffer(b)
@@ -123,9 +147,10 @@ export function pipe(gl){
   const data=new Float32Array(frameFloats)
   const stats={calls:0,triangles:0,instances:0}
   let shader
-  function begin(){
+  function begin(upload=true){
     shader=null
     stats.calls=stats.triangles=stats.instances=0
+    if(!upload)return
     gl.bindBuffer(gl.UNIFORM_BUFFER,memory)
     gl.bufferSubData(gl.UNIFORM_BUFFER,0,data)
   }
@@ -134,11 +159,12 @@ export function pipe(gl){
     shader=p
   }
   function draw(p,group){
+    if(!group.active)return
     use(p)
     gl.bindVertexArray(group.vao)
-    gl.drawElementsInstanced(gl.TRIANGLES,group.num,group.type,0,group.instances)
-    stats.triangles+=group.num/3*group.instances
-    stats.instances+=group.instances
+    gl.drawElementsInstanced(gl.TRIANGLES,group.num,group.type,0,group.active)
+    stats.triangles+=group.num/3*group.active
+    stats.instances+=group.active
     stats.calls++
   }
   function quad(p,instances,vao=null){

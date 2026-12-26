@@ -1,5 +1,8 @@
 #ifndef EMBER_CAMERA_H
 #define EMBER_CAMERA_H
+// Match the independent wheel ranges and projection in app/engine/camera.mjs.
+static const double near_zoom=.275,far_zoom=1.48,max_aim_span=.56;
+static const double min_overview=.92;
 static inline int overhead(void){return play.top||play.phase==PLACING;}
 static inline double aspect(void){return (double)screen_w/screen_h;}
 static inline double map_span(void){
@@ -19,14 +22,14 @@ static void zoom_at(double x,double y,double clicks) {
     double factor=exp(limit(.1632*clicks,-1.224,1.224));
     if(overhead()){
         Point2 a=map_location(x,y);
-        play.map_zoom=limit(play.map_zoom*factor,.77,6.);
+        play.map_zoom=limit(play.map_zoom*factor,.84,6.);
         Point2 b=map_location(x,y);
         play.map_x+=a.x-b.x;play.map_z+=a.z-b.z;
         limit_map();
     }else if(play.phase==AIMING || (play.phase==STROKING && !play.game.turn)) {
-        play.zoom=limit(play.zoom/factor,.275,2.08);
+        play.zoom=limit(play.zoom/factor,near_zoom,far_zoom);
         play.low=0;
-    }else play.overview=limit(play.overview*factor,.72,3.2);
+    }else play.overview=limit(play.overview*factor,min_overview,3.2);
 }
 static double gap_to_edge(double x,double z,double dx,double dz,const Table *t) {
     return fmin((t->w-copysign(1.,dx)*x)/fmax(.00000001,fabs(dx)),(t->l-copysign(1.,dz)*z)/fmax(.00000001,fabs(dz)));
@@ -45,11 +48,13 @@ static double clearance_pitch(const Match *g,double yaw,double pitch) {
     }
     return result;
 }
-static double eye_limit(V3 p,double a,double pitch) {
+static double eye_limit(V3 p,double a,double pitch,double overview) {
     double dx=-sin(a),dz=cos(a),h=cos(pitch);
-    double dist=(2.68-p.y)/fmax(.001,sin(pitch));
-    if(fabs(dx)>.0001)dist=fmin(dist,((dx>0?3.08:-3.08)-p.x)/(h*dx));
-    if(fabs(dz)>.0001)dist=fmin(dist,((dz>0?4.27:-2.63)-p.z)/(h*dz));
+    double height=2.68+1.97*ease((pitch-.63)/.49);
+    double dist=(height-p.y)/fmax(.001,sin(pitch));
+    double side=3.08+.57*overview;
+    if(fabs(dx)>.0001)dist=fmin(dist,((dx>0?side:-side)-p.x)/(h*dx));
+    if(fabs(dz)>.0001)dist=fmin(dist,((dz>0?4.27:-2.63-.67*overview)-p.z)/(h*dz));
     return dist;
 }
 static Pose player_pose(void){
@@ -63,22 +68,31 @@ static Pose player_pose(void){
     double len=gap_to_edge(x,z,sin(yaw),-cos(yaw),&g->t);
     double lift=ease((pitch-.52)/.72),shift=-.37-.018*lift,scale=.389+.098*lift;
     double fit=len*(sin(pitch)/((.68-shift)*scale)-cos(pitch));
-    double ideal=fmax(1.22*g->t.l,fit)*play.zoom/1.22;
     V3 p=v3(x,r,z);
-    double d=limit(ideal,.34,eye_limit(p,yaw,pitch));
-    return (Pose){p,yaw,pitch,d,limit(scale*ideal/d,.092,1.28),shift};
+    double room=eye_limit(p,yaw,pitch,0.);
+    double closest=fmax(1.22*g->t.l,fit)*near_zoom/1.22;
+    double furthest=fmin(fmax(g->t.l*far_zoom,fit),room*max_aim_span/scale);
+    double t=limit((play.zoom-near_zoom)/(far_zoom-near_zoom),0.,1.);
+    double ideal=closest+(furthest-closest)*t;
+    double d=limit(ideal,.34,room);
+    return (Pose){p,yaw,pitch,d,scale*ideal/d,shift};
 }
 static Pose watch_pose(void){
     const Table *t=&play.game.t;
-    double yaw=play.watch_yaw,pitch=play.watch_pitch,dist=fmin(2.35*t->l,eye_limit(v3(0,0,0),yaw,pitch));
+    double yaw=play.watch_yaw,pitch=play.watch_pitch,dist=fmin(2.86*t->l,eye_limit(v3(0,0,0),yaw,pitch,1.));
     double ca=cos(yaw),sa=sin(yaw),cp=cos(pitch),sp=sin(pitch),span=.16;
+    double bottom=INFINITY,top=-INFINITY;
     for(int i=-1;i<=1;i+=2)for(int j=-1;j<=1;j+=2){
         double x=i*(t->w+.16),z=j*(t->l+.16);
         double depth=dist+cp*(sa*x-ca*z)-.054*sp;
         double up=sp*(sa*x-ca*z)+.054*cp;
-        span=fmax(span,fmax(fabs(ca*x+sa*z)/(.9*aspect()*depth),fabs(up)/((up>0?.75:.86)*depth)));
+        span=fmax(span,fabs(ca*x+sa*z)/(.9*aspect()*depth));
+        bottom=fmin(bottom,up/depth);
+        top=fmax(top,up/depth);
     }
-    return (Pose){v3(0,0,0),yaw,pitch,dist,span/play.overview,-.055};
+    span=fmax(span,(top-bottom)/1.61);
+    double shift=-.055-(top+bottom)*.5/span;
+    return (Pose){v3(0,0,0),yaw,pitch,dist,span/fmax(min_overview,play.overview),shift};
 }
 static double follow(double a,double b,double k){
     // A difference below a small fraction of a pixel must not keep a
@@ -100,7 +114,7 @@ static void camera(double dt) {
     Pose goal;
     if(play.phase==ROLLING && !g->turn && play.hold && play.shot_pose.dist>0.){
         goal=play.shot_pose;
-        goal.span/=play.overview;
+        goal.span=fmin(max_aim_span,goal.span/fmax(min_overview,play.overview));
     }else goal=watch?watch_pose():player_pose();
     if(play.phase==STROKING&&!g->turn)play.shot_pose=goal;
     Pose *a=&play.pose;
@@ -120,8 +134,9 @@ static void camera(double dt) {
     }
     play.snap=0;play.have_pose=1;
     V3 dir=v3(sin(a->yaw)*cos(a->pitch),-sin(a->pitch),-cos(a->yaw)*cos(a->pitch));
-    double d=fmin(a->dist,eye_limit(a->p,a->yaw,a->pitch));
-    projection(sub3(a->p,mul3(dir,d)),dir,v3(0,1,0),a->span*a->dist/d,aspect(),0,a->shift);
+    double d=fmin(a->dist,eye_limit(a->p,a->yaw,a->pitch,limit(1.-a->p.y/g->t.r,0.,1.)));
+    double span=fmin(a->span*a->dist/d,fmax(max_aim_span,a->span));
+    projection(sub3(a->p,mul3(dir,d)),dir,v3(0,1,0),span,aspect(),0,a->shift);
 }
 static int point_aim(double x,double y,int snap,double *out){
     Match *g=&play.game;

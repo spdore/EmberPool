@@ -1,31 +1,24 @@
-import { program,link } from './gpu.mjs'
+import { frameFloats } from './gpu.mjs'
 
 // Keep a clean background only when the exact same camera is used twice.
 // A damaged tile restores colour AND depth, including coverage at pocket lips.
-const vertex=`
+export const tileVertex=`
 layout(location=0)in vec4 region;
 void main(){
   vec2 xy=vec2(gl_VertexID&1,gl_VertexID>>1);
   gl_Position=vec4(mix(region.xy,region.zw,xy),0.,1.);
 }`
-const fragment=`
-uniform sampler2D baseColor,baseDepth;
-out vec4 pixel;
-void main(){
-  ivec2 p=ivec2(gl_FragCoord.xy);
-  gl_FragDepth=texelFetch(baseDepth,p,0).r;
-  pixel=texelFetch(baseColor,p,0);
-}`
-
 const { abs, min, max, ceil, floor }=Math
 const tile=96
 export function coverage(width,height) {
   const nx=ceil(width/tile),ny=ceil(height/tile)
   const cells=new Uint8Array(nx*ny)
+  const previous=new Uint8Array(nx*ny)
   const spans=new Float32Array(nx*ny*4)
   let eye,loX,loY,hiX,hiY
-  function start(view) {
+  function start(view,reuse=false) {
     eye=view
+    if(reuse)previous.set(cells)
     cells.fill(0)
   }
   function reset() {
@@ -98,24 +91,40 @@ export function coverage(width,height) {
     flat(x,.0011,z,t<0?.06:id===1?.38:.26)
     mark()
   }
-  function pack(){
-    let count=0
+  function regions(visit,union=false){
+    let x0,y0,x1,y1
     for(let y=0;y<ny;y++)for(let x=0;x<nx;x++){
-      if(!cells[y*nx+x])continue
+      if(!cells[y*nx+x] && !(union && previous[y*nx+x]))continue
       const left=x
-      while(x+1<nx && cells[y*nx+x+1])x++
-      spans[count++]=2*tile*left/width-1
-      spans[count++]=2*tile*y/height-1
-      spans[count++]=min(1,2*tile*(x+1)/width-1)
-      spans[count++]=min(1,2*tile*(y+1)/height-1)
+      while(x+1<nx && (cells[y*nx+x+1] || (union && previous[y*nx+x+1])))x++
+      // Merge adjacent equal spans, including the full-frame chalk effect.
+      const right=min(width,tile*(x+1))
+      if(x0!==tile*left || x1!==right || y1!==tile*y){
+        if(y1)visit(x0,y0,x1,y1)
+        x0=tile*left
+        x1=right
+        y0=tile*y
+      }
+      y1=min(height,tile*(y+1))
     }
+    if(y1)visit(x0,y0,x1,y1)
+  }
+  let count=0
+  function append(x,y,right,top){
+    spans[count++]=2*x/width-1
+    spans[count++]=2*y/height-1
+    spans[count++]=2*right/width-1
+    spans[count++]=2*top/height-1
+  }
+  function pack(union=false){
+    count=0
+    regions(append,union)
     return count/4
   }
-  return {start,balls,shaft,shade,guides,effect,all,spans,pack}
+  return {start,balls,shaft,shade,guides,effect,all,regions,spans,pack}
 }
 
 export function background(gl) {
-  const restore=link(gl,program(gl,'Restore',vertex,fragment),{baseColor:11,baseDepth:12})
   const vao=gl.createVertexArray(),buf=gl.createBuffer()
   gl.bindVertexArray(vao)
   gl.bindBuffer(gl.ARRAY_BUFFER,buf)
@@ -124,14 +133,21 @@ export function background(gl) {
   gl.vertexAttribDivisor(0,1)
   gl.bindVertexArray(null)
   let fbo,color,depth,width,height,hdr,damage,prior,age=0,cacheable
-  const pose=new Float32Array(24)
-  const stats={hits:0,captures:0,bytes:0,enabled:true}
+  let resolved,image,repeated=false
+  let lastMain,lastTop,hadCue,animated
+  const pose=new Float32Array(frameFloats),model=new Float32Array(16)
+  const stats={hits:0,captures:0,repeats:0,bytes:0,enabled:true}
   function resize(w,h,floating) {
     if(fbo) {
       gl.deleteFramebuffer(fbo)
-      gl.deleteTexture(color)
-      gl.deleteTexture(depth)
+      gl.deleteRenderbuffer(color)
+      gl.deleteRenderbuffer(depth)
       fbo=color=depth=null
+      if(resolved){
+        gl.deleteFramebuffer(resolved)
+        gl.deleteRenderbuffer(image)
+        resolved=image=null
+      }
     }
     prior=null
     age=0
@@ -143,62 +159,119 @@ export function background(gl) {
     // Avoid reserving another 380 MiB on large 4K displays.
     cacheable=w*h<=16777216
   }
+  function storage(format,attachment,w=width,h=height){
+    const buffer=gl.createRenderbuffer()
+    gl.bindRenderbuffer(gl.RENDERBUFFER,buffer)
+    gl.renderbufferStorage(gl.RENDERBUFFER,format,w,h)
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER,attachment,gl.RENDERBUFFER,buffer)
+    return buffer
+  }
   function allocate(){
     fbo=gl.createFramebuffer()
     gl.bindFramebuffer(gl.FRAMEBUFFER,fbo)
-    function storage(unit,format,attachment) {
-      const texture=gl.createTexture()
-      gl.activeTexture(gl.TEXTURE0+unit)
-      gl.bindTexture(gl.TEXTURE_2D,texture)
-      gl.texStorage2D(gl.TEXTURE_2D,1,format,width,height)
-      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
-      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST)
-      gl.framebufferTexture2D(gl.FRAMEBUFFER,attachment,gl.TEXTURE_2D,texture,0)
-      return texture
-    }
-    color=storage(11,hdr?gl.RGBA16F:gl.RGBA8,gl.COLOR_ATTACHMENT0)
-    depth=storage(12,gl.DEPTH_COMPONENT24,gl.DEPTH_ATTACHMENT)
+    color=storage(hdr?gl.RGBA16F:gl.RGBA8,gl.COLOR_ATTACHMENT0)
+    depth=storage(gl.DEPTH_COMPONENT24,gl.DEPTH_ATTACHMENT)
     cacheable=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE
-    gl.activeTexture(gl.TEXTURE0)
     gl.bindBuffer(gl.ARRAY_BUFFER,buf)
     gl.bufferData(gl.ARRAY_BUFFER,damage.spans.byteLength,gl.STREAM_DRAW)
-    if(cacheable)stats.bytes=width*height*(hdr?12:8)
-  }
-  function begin(view,table,output) {
-    let same=prior===table && stats.enabled && cacheable
-    if(same)for(let i=0;i<pose.length;i++){
-      if(view[i]!==pose[i]){same=false;break}
+    if(!cacheable)return
+    stats.bytes=width*height*(hdr?12:8)
+    // Keep the fully resolved colour at display resolution only. The
+    // browser's default framebuffer need not survive a presentation.
+    // Cap this optional allocation at 16 MiB even on the 1x fallback.
+    if(gl.canvas.width*gl.canvas.height>4194304)return
+    resolved=gl.createFramebuffer()
+    gl.bindFramebuffer(gl.FRAMEBUFFER,resolved)
+    image=storage(gl.RGBA8,gl.COLOR_ATTACHMENT0,gl.canvas.width,gl.canvas.height)
+    if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE){
+      stats.bytes+=gl.canvas.width*gl.canvas.height*4
+    }else{
+      gl.deleteFramebuffer(resolved)
+      gl.deleteRenderbuffer(image)
+      resolved=image=null
     }
+  }
+  function copy(x,y,right,top){
+    // A D24 -> float -> gl_FragDepth round trip can change the last bit.
+    // Blit matching formats so coplanar shaft and contact shadows agree.
+    gl.blitFramebuffer(x,y,right,top,x,y,right,top,gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT,gl.NEAREST)
+  }
+  function tiles(pass){
+    const n=damage.pack(true)
+    if(!n)return
+    gl.useProgram(pass)
+    gl.bindVertexArray(vao)
+    gl.bindBuffer(gl.ARRAY_BUFFER,buf)
+    gl.bufferSubData(gl.ARRAY_BUFFER,0,damage.spans,0,n*4)
+    gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,n)
+  }
+  function equal(a,b,start=0,end=a.length){
+    for(let i=start;i<end;i++)if(a[i]!==b[i])return false
+    return true
+  }
+  function begin(view,table,output,cue,paths,moving) {
+    const same=prior===table && stats.enabled && equal(view,pose,0,24)
     prior=table
-    pose.set(view.subarray(0,24))
-    age=same?min(2,age+1):0
+    age=cacheable && same?min(2,age+1):0
+    // A stationary aim can present the saved image directly. Path uploads
+    // replace their arrays, including asynchronous shot previews. Effects
+    // and chalk use separate time uniforms and always invalidate the image.
+    const main=paths?.main.values,top=paths?.top.values
+    // At 4K a second full background is too large. Finish discards only
+    // depth, so we can resolve the existing HDR colour again at no extra
+    // storage cost. The first change still draws the entire scene.
+    repeated=(cacheable?age===2:same) && !moving && !animated && hadCue===!!cue &&
+      main===lastMain && top===lastTop && equal(view,pose,24) && (!cue || equal(cue,model))
+    if(repeated){
+      stats.hits++
+      stats.repeats++
+      return true
+    }
+    pose.set(view)
+    if(cue)model.set(cue)
+    hadCue=!!cue
+    lastMain=main
+    lastTop=top
+    animated=moving
     if(age===1 && !fbo){
       allocate()
       gl.bindFramebuffer(gl.FRAMEBUFFER,output)
       if(!cacheable)age=0
     }
     if(age===2) {
-      const n=damage.pack()
-      if(n) {
-        gl.useProgram(restore)
-        gl.bindVertexArray(vao)
-        gl.bindBuffer(gl.ARRAY_BUFFER,buf)
-        gl.bufferSubData(gl.ARRAY_BUFFER,0,damage.spans,0,n*4)
-        gl.depthFunc(gl.ALWAYS)
-        gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,n)
-        gl.depthFunc(gl.LESS)
-      }
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER,fbo)
+      damage.regions(copy)
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER,output)
       stats.hits++
     }
-    damage.start(view)
+    damage.start(view,age===2)
     return age===2
   }
   function save(output){
     if(age!==1)return
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,fbo)
-    gl.blitFramebuffer(0,0,width,height,0,0,width,height,gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT,gl.NEAREST)
+    copy(0,0,width,height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,output)
     stats.captures++
   }
-  return {begin,resize,save,stats,get tracked(){return age?damage:null},get damage(){return damage}}
+  function present(full,partial,w,h){
+    const output=age?resolved:null
+    gl.bindFramebuffer(gl.FRAMEBUFFER,output)
+    if(output && age===2){
+      // Resolve both the old and the new footprints, including the
+      // three-sample border in mark() for the neighbouring HDR taps.
+      if(!repeated)tiles(partial)
+    }else{
+      gl.useProgram(full)
+      gl.bindVertexArray(null)
+      gl.drawArrays(gl.TRIANGLES,0,3)
+    }
+    if(output){
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,null)
+      gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST)
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER,null)
+    }
+  }
+  return {begin,resize,save,present,stats,get repeated(){return repeated},
+    get tracked(){return age?damage:null},get damage(){return damage}}
 }

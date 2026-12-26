@@ -96,11 +96,16 @@ export function buildRoom() {
   for(let i=0;i<60;i++)
     for(let j=-2;j<=2;j++)
       place(boards,j*2.66+(i%3)*.75,0,i*.174-5.06,0,1,1,1,0,floor)
-  shell.box(wall,0,1,5.04,10,3.65,.16)
-  shell.box(wall,0,1,-5.11,10,3.65,.16)
-  shell.box(plaster(0x36251b,.32,.91),0,2.88,0,10,.06,10.2)
+  shell.box(wall,0,2,5.04,10,5.65,.16)
+  shell.box(wall,0,2,-5.11,10,5.65,.16)
+  // The ceiling is visible from below only. The high camera can look
+  // straight through its back, while reflections still see the plaster.
+  const ceiling=new Mesh(4)
+  ceiling.plane(ivory,0,0,0,[10,0,0],[0,0,10.2])
+  place(ceiling,0,2.85,0,0,1,1,1,0,plaster(0x36251b,.32,.91))
+  shell.models.set('ceiling',ceiling)
   for(const a of [-1,1]){
-    shell.box(wall,a*4.9,1,0,.19,3.7,10.2)
+    shell.box(wall,a*4.9,2,0,.19,5.7,10.2)
     shell.box(dark,a*4.79,-.07,0,.12,1.42,10)
     for(const y of [.65,.72,2.45,2.63]){
       shell.box(wood,a*4.78,y,0,.16,.088,10)

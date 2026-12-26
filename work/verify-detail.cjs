@@ -23,7 +23,19 @@ module.exports=async({win,w,shot,wait})=>{
         b.z=-.69+(i<5?.8:-1.28)*r
       }
     }
-    render(g,s,0)
+    // Inspect linear HDR before tone mapping can turn a bad texture
+    // sample into an ordinary black pixel on the badge or silhouette.
+    const finish=frame.finish
+    if(frame.hdr && gl.getExtension('EXT_color_buffer_float'))frame.finish=()=>{
+      const [w,h]=frame.pixels
+      const rows=64,pixels=new Float32Array(4*w*rows)
+      for(let y=0;y<h;y+=rows){
+        gl.readPixels(0,y,w,Math.min(rows,h-y),gl.RGBA,gl.FLOAT,pixels)
+        if(!pixels.every(Number.isFinite))throw Error('Non-finite ball detail at row '+y)
+      }
+      finish()
+    }
+    try{render(g,s,0)}finally{frame.finish=finish}
     return {bottles:room.cellar.instances,bottleTriangles:room.cellar.num/3,
       internal:frame.pixels,glError:gl.getError(),frame:frame.scale}
   })()`)

@@ -1,5 +1,7 @@
 // Degrees are used only for defining controls. All simulation angles are radians.
 const rad = Math.PI / 180
+// Aiming uses distance, the other two lenses use magnification.
+export const zoomLimits = { near: 0.275, far: 1.48, map: 0.84, overview: 0.92 }
 const sensitivity = fine => fine ? 1 / 60 : 1
 export const dragAngle = (pixels, fine) => pixels * rad * 0.12 * sensitivity(fine)
 export const tapAngle = (direction, fine) => direction * rad * 0.15 * sensitivity(fine)
@@ -68,7 +70,7 @@ export function panMap(s, t, dx, dy, aspect) {
 }
 export function zoomMap(s, t, scale, x, y, aspect) {
   const p = mapAt(s, t, x, y, aspect)
-  s.mapZoom = Math.max(0.77, Math.min(6, s.mapZoom * scale))
+  s.mapZoom = Math.max(zoomLimits.map, Math.min(6, s.mapZoom * scale))
   const q = mapAt(s, t, x, y, aspect)
   s.mapX += p.x - q.x
   s.mapZ += p.z - q.z

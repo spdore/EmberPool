@@ -7,14 +7,14 @@ function checkVisibility() {
   for(const mode of ['eight','sn']){
     debugGame().start(mode)
     if(debugGame().s.phase==='hand')document.querySelector('#ready').click()
-    const {g,s,render}=debugGame()
+    const {g,s,render,zoomLimits}=debugGame()
     const r=g.t.r
     for(let i=0;i<54;i++){
       g.cue.z=i%2?g.t.l-r:g.cue.sz
       g.cue.x=i%2?-.42:g.cue.sx
       Object.assign(s,{snap:true,pitch:[.084,.158,.49][i%3],
         orbit:[0,.06,-.12,.52,-1.45,.9][i%6],
-        zoom:[.275,.49,1.22,2.08][i%4],aim:i%2?.226:Math.sin(i*.25)*.21,
+        zoom:[zoomLimits.near,.49,1.22,zoomLimits.far][i%4],aim:i%2?.226:Math.sin(i*.25)*.21,
         top:i%7===4,elev:i%5===1?.94:0,side:i%5===1?.65:0,waiting:false})
       render(g,s,0)
       const [x,y,d]=project(g.cue.x,g.cue.z,r)
@@ -100,7 +100,7 @@ module.exports=async({w,shot})=>{
     s.aim=a
    }
    wheel(anchor,800);show()
-   check(width()<size*.85 && a===s.aim,note+'zoom out without rotating')
+   check(width()>=size*.82 && width()<size*.85 && a===s.aim,note+'zoom out without rotating')
    const remembered=[s.mapZoom,s.zoom]
    cam();show();cam();show()
    check(s.mapZoom===remembered[0]&&s.zoom===remembered[1],note+'independent lenses')

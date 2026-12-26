@@ -32,7 +32,7 @@ function profile() {
 async function runMatch(mode, action, duration) {
   debugGame().start(mode)
   if (debugGame().s.phase === 'hand') document.querySelector('#ready').click()
-  const { s, fire, rotateAim } = debugGame()
+  const { s, fire, rotateAim, zoomLimits } = debugGame()
   if (s.phase !== 'aim') throw Error('Benchmark must start at the table')
   const { gl, frame } = inspectScene()
   const original = frame.finish
@@ -47,8 +47,8 @@ async function runMatch(mode, action, duration) {
   if (action === 'masse') Object.assign(s, { elev: 0.92, side: 0.65, power: 0.61, snap: true })
   if (action === 'roll') s.power = 0.85
   if (action === 'duel') s.power = 0.05
-  if (action === 'far') Object.assign(s, { pitch: 0.49, zoom: 2.08, snap: true })
-  if (action === 'close') Object.assign(s, { pitch: 0.12, zoom: 0.275, snap: true })
+  if (action === 'far') Object.assign(s, { pitch: 0.49, zoom: zoomLimits.far, snap: true })
+  if (action === 'close') Object.assign(s, { pitch: 0.12, zoom: zoomLimits.near, snap: true })
   const start = performance.now()
   await new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error('Animation loop stalled')), duration + 9000)

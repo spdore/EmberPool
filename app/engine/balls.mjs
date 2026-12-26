@@ -54,6 +54,7 @@ export function ballData(g,delta,data) {
 export const ballVertex=frameSource+quadSource+`
 flat out int idx;
 flat out vec3 centre;
+flat out ivec2 neighbours;
 out vec2 slope;
 void main(){
   idx=gl_InstanceID;
@@ -61,6 +62,16 @@ void main(){
   centre=viewSpace(ball.xyz);
   float r=ball.w,d=centre.z;
   if(r<.00001 || d<=r){gl_Position=vec4(2.,2.,2.,1.);return;}
+  // Bound the contact-lighting loop once per quad. A surface point is
+  // within one radius of the centre, and (sqrt(30)+1)^2 < 42.
+  neighbours=ivec2(int(state.x),0);
+  for(int i=0;i<int(state.x);i++){
+    vec3 delta=balls[i].xyz-ball.xyz;
+    if(i!=idx && balls[i].w>=.001 && dot(delta,delta)<42.*bed.z*bed.z){
+      neighbours.x=min(i,neighbours.x);
+      neighbours.y=i+1;
+    }
+  }
   vec2 corner=corners[gl_VertexID];
   if(eye.w>.5)slope=centre.xy+r*corner;
   else {
@@ -73,60 +84,108 @@ void main(){
 export const ballShader=frameSource+lighting+`
 flat in int idx;
 flat in vec3 centre;
+flat in ivec2 neighbours;
 in vec2 slope;
 uniform sampler2D resin,digits;
 out vec4 pixel;
+vec3 localNormal(vec3 n,vec4 rotation){
+  vec3 q=-rotation.xyz;
+  return n+2.*cross(q,cross(q,n)+rotation.w*n);
+}
 void main(){
   vec4 ball=balls[idx];
   vec3 sight=normalize(vec3(slope*(1.-eye.w),1.));
   vec3 delta=vec3(slope*mix(centre.z,1.,eye.w)-centre.xy,0.);
   vec3 closest=delta-sight*dot(delta,sight);
   float h2=ball.w*ball.w-dot(closest,closest);
-  if(h2<=0.)discard;
-  vec3 offset=closest-sight*sqrt(h2);
+  // Helper lanes just outside the sphere still supply derivatives to
+  // neighbouring fragments. Keep them finite through all texture lookups.
+  vec3 offset=closest-sight*sqrt(max(h2,0.));
   float depth=centre.z+offset.z;
   gl_FragDepth=.5+.5*(depth*lens.z+lens.w)/mix(depth,1.,eye.w);
   vec3 normal=viewToWorld(offset/ball.w);
   vec3 pos=ball.xyz+normal*ball.w;
-  vec4 rotation=spins[idx];
-  vec3 q=-rotation.xyz;
-  vec3 p=normal+2.*cross(q,cross(q,normal)+rotation.w*normal);
+  vec3 p=localNormal(normal,spins[idx]);
   float lat=asin(clamp(p.y,-1.,1.));
   vec2 uv=vec2(atan(p.x,p.z),lat)*.318309886+.5;
-  vec3 wear=texture(resin,uv).rgb;
+  vec2 du=dFdx(uv),dv=dFdy(uv);
+  du.x-=2.*round(du.x*.5);
+  dv.x-=2.*round(dv.x*.5);
+  vec3 wear=textureGrad(resin,uv,du,dv).rgb;
   vec3 color=dyes[idx].rgb;
   float number=dyes[idx].w;
   if(number>.5){
     float w=max(.00001,.5*fwidth(p.y));
     if(number>8.5)color=mix(color,vec3(1.,.913,.731),smoothstep(.60876-w,.60876+w,abs(p.y)));
-    vec2 badge=vec2(atan(p.x*sign(p.z),abs(p.z)),lat);
-    float dist=length(badge);
-    float aa=max(.0001,.5*fwidth(dist));
-    vec2 cell=vec2(mod(number-1.,4.),floor((number-1.)*.25));
-    vec2 typeUV=vec2(badge.x,-badge.y)*.867+.5;
-    float ink=texture(digits,(cell+clamp(typeUV,.01,.99))*.25,-.26).r;
-    vec3 ivory=mix(vec3(.0036),vec3(1.,.939,.799),ink);
-    color=mix(color,ivory,1.-smoothstep(.47-aa,.47+aa,dist));
+    // Opposite spherical caps, with the type facing out on both sides.
+    // Differentiate before clipping to the atlas cell: constant UVs outside
+    // a badge can produce a degenerate anisotropic footprint.
+    float aa=max(.0001,.5*fwidth(p.z));
+    float badge=smoothstep(.89157-aa,.89157+aa,abs(p.z));
+    vec2 text=vec2(p.x*sign(p.z),-p.y)*.9+.5;
+    vec2 dx=dFdx(text)*.209,dy=dFdy(text)*.209;
+    if(badge>0.){
+      vec2 cell=vec2(mod(number-1.,4.),floor((number-1.)*.25));
+      float ink=textureGrad(digits,(cell+clamp(text,.01,.99))*.25,dx,dy).r;
+      vec3 ivory=mix(vec3(.0036),vec3(1.,.939,.799),ink);
+      color=mix(color,ivory,badge);
+    }
   }
+  // Normal variation over an internal pixel at the middle of the ball.
+  // Filter reflected lights at this scale as the ball recedes.
+  float spread=abs(dFdy(slope.y))*mix(centre.z,1.,eye.w)/ball.w;
+  if(h2<=0.)discard;
   color*=.989+.034*wear.b;
   float rough=clamp(.065+wear.b*.175,.068,.31);
   vec3 n=normalize(normal+viewToWorld(vec3((wear.rg-.5)*.044,0.)));
   vec3 v=-viewToWorld(sight);
-  vec3 lit=shade(pos,n,v,color,rough,.018);
+  float filteredRough=sqrt(sqrt(square(square(rough))+min(.012,spread*spread/12.)));
+  vec3 lit=shade(pos,n,v,color,filteredRough,.018);
   // Warm bounce from the shades, cooler reflected cloth below the equator.
   lit+=color*(vec3(.16,.18,.155)+max(0.,-n.y)*vec3(.044,.117,.104));
   vec3 reflection=reflect(-v,n);
-  vec3 lamp=textureLod(studio,reflection,clamp(rough*9.-.42,.0,2.6)).rgb;
+  float lod=max(rough*9.-.42,log2(max(1.,512.*spread)));
+  vec3 lamp=textureLod(studio,reflection,min(6.,lod)).rgb;
   lamp=mix(lamp,theme.rgb*.68,1.-smoothstep(-.15,.01,reflection.y));
   float ao=0.;
   vec3 bleed=vec3(0.);
-  for (int i=0;i<int(state.x);i++){
+  // The room probe cannot contain moving balls. Reuse the contact
+  // neighbourhood to trace one short reflection on close, glossy shots.
+  float detail=1.-smoothstep(.025,.084,spread);
+  float nearest=6.,coverage=0.;
+  int reflected=-1;
+  vec3 hitNormal=vec3(0.);
+  for (int i=neighbours.x;i<neighbours.y;i++){
     vec3 other=(balls[i].xyz-pos)/bed.z;
     float dist=dot(other,other);
-    if(dist>30. || balls[i].w<.001)continue;
-    float cosine=max(0.,dot(other,n));
+    float cosine=dot(other,n);
+    if(dist>30. || balls[i].w<.001 || cosine<=0.)continue;
     ao+=cosine*exp(-dist*1.08);
     bleed+=cosine*dyes[i].rgb*exp(-dist*.44)*.047;
+    if(detail>0.){
+      float along=dot(other,reflection);
+      float radius=balls[i].w/bed.z;
+      float discriminant=radius*radius-dist+along*along;
+      float blur=(spread+1.5*rough*rough)*along;
+      if(along>0. && discriminant> -blur){
+        float hit=along-sqrt(max(0.,discriminant));
+        if(hit<nearest){
+          nearest=hit;
+          reflected=i;
+          hitNormal=(hit*reflection-other)/radius;
+          coverage=smoothstep(-blur,blur,discriminant)*(1.-smoothstep(16.,30.,dist));
+        }
+      }
+    }
+  }
+  if(reflected>=0){
+    vec4 dye=dyes[reflected];
+    if(dye.w>8.5){
+      float band=abs(localNormal(hitNormal,spins[reflected]).y);
+      dye.rgb=mix(dye.rgb,vec3(1.,.913,.731),smoothstep(.55,.67,band));
+    }
+    vec3 bounce=dye.rgb*(.38+.72*max(0.,hitNormal.y));
+    lamp=mix(lamp,bounce,detail*coverage);
   }
   lit=(lit+bleed+theme.rgb*max(0.,-n.y)*.165)*max(.43,1.-ao*1.49);
   float fresnel=.069+.73*pow5(1.-clamp(dot(v,n),0.,1.));

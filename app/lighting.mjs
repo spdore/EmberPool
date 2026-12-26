@@ -56,6 +56,14 @@ vec3 shade(vec3 p,vec3 n,vec3 v,vec3 color,float rough,float metal) {
 `
 
 export const bedLighting=`
+#ifdef BED
+// Average a painted stripe over the pixel footprint. Differentiate the
+// signed distance: abs(distance) has a cusp right at the line centre.
+float stripe(float dist,float width){
+  float aa=max(.000015,.5*fwidth(dist));
+  return clamp((width+aa-abs(dist))/(2.*aa),0.,min(1.,width/aa));
+}
+#endif
 vec3 cloth(vec3 p,vec3 n,vec3 color,vec3 relief) {
   vec3 delta=vec3(0.,1.88,0.)-p;
   float d2=dot(delta,delta);
@@ -65,15 +73,14 @@ vec3 cloth(vec3 p,vec3 n,vec3 color,vec3 relief) {
   diff+=max(0.,dot(n,delta))*vec3(1.91,1.744,1.484)*(falloff*falloff*pow(d2,-1.3));
   #ifdef BED
     float dz=p.z-bed.w;
-    float stroke=abs(dz);
-    float spots=length(p.xz+vec2(0.,bed.y*.5));
     bool sn=state.y>.5;
+    float line=stripe(dz,sn?.0009:.00075);
+    float spots=length(p.xz+vec2(0.,bed.y*.5));
     if(sn) {
-      stroke=min(stroke,max(-dz,abs(length(vec2(p.x,dz))-.292)));
-      spots=min(spots,min(length(p.xz),min(length(vec2(p.x,dz)),length(p.xz+vec2(0.,bed.y-.324)))));
+      float radius=length(vec2(p.x,dz));
+      line=max(line,step(0.,dz)*stripe(radius-.292,.0009));
+      spots=min(spots,min(length(p.xz),min(radius,length(p.xz+vec2(0.,bed.y-.324)))));
     }
-    float aa=max(.000015,.5*fwidth(stroke)), halfWidth=sn?.0009:.00075;
-    float line=(1.-smoothstep(max(0.,halfWidth-aa),halfWidth+aa,stroke))*min(1.,halfWidth/aa);
     float soft=max(.000015,.5*fwidth(spots)),size=sn?.006:.008;
     float ink=max(line*(sn?.55:.18),(1.-smoothstep(size-soft,size+soft,spots))*.66);
     color=mix(color,vec3(.86,.82,.68)*(.78+.20*relief.b),ink);

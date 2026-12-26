@@ -88,6 +88,7 @@ export function pathBuffer(gl) {
   }
   function dispose(){
     worker?.terminate()
+    if(gl.isContextLost())return
     main.dispose()
     top.dispose()
   }

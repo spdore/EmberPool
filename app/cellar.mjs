@@ -88,6 +88,13 @@ in vec3 tint, cap, N, V;
         color=mix(color,vec3(.85,.45,.12)*(.6+shine),rings);
         if(border.x*border.y>0.) {
           vec3 ink=textureGrad(labels,coord,dx,dy).rgb;
+          // A bad anisotropic tap at a label edge would contaminate every
+          // coarser reflection mip. Retry just that texel with a finite LOD.
+          if(any(isnan(ink))){
+            float footprint=max(dot(dx,dx),dot(dy,dy));
+            float size=float(textureSize(labels,0).x);
+            ink=textureLod(labels,coord,.5*log2(max(1.,footprint*size*size))).rgb;
+          }
           vec3 label=ink*(fill+vec3(.104,.078,.056))*shade;
           color=mix(color,label,border.x*border.y);
         }

@@ -22,6 +22,25 @@ function examine() {
   ok(tex.aniso===(ext?gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT):1),'Filtering')
   ok(room.cellar.instances===149,'Bottle batch')
   report.bottleLabels=room.cellar.instances
+  // A single invalid reflection texel can reach every distant object
+  // through mip generation. Check all six final mip levels before play.
+  if(gl.getExtension('EXT_color_buffer_float')){
+    const read=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING)
+    const probe=gl.createFramebuffer(),pixel=new Float32Array(4)
+    const {texture,width}=tex.maps.studio
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,probe)
+    try{
+      for(let i=0;i<6;i++){
+        gl.framebufferTexture2D(gl.READ_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,
+          gl.TEXTURE_CUBE_MAP_POSITIVE_X+i,texture,Math.log2(width))
+        gl.readPixels(0,0,1,1,gl.RGBA,gl.FLOAT,pixel)
+        ok(!gl.getError() && pixel.every(Number.isFinite),'Invalid reflection face '+i)
+      }
+    }finally{
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER,read)
+      gl.deleteFramebuffer(probe)
+    }
+  }
   const rgb=new Uint8Array(4)
   const get=(x,z)=>{
     const [a,b]=project(x,z)
@@ -31,14 +50,14 @@ function examine() {
   for(const mode of ['eight','sn']){
     debugGame().start(mode)
     if(debugGame().s.phase==='hand')document.querySelector('#ready').click()
-    const {s,g,render}=debugGame()
+    const {s,g,render,zoomLimits}=debugGame()
     const table={mode,frames:[],holes:[]}
     report.tables.push(table)
     const { deck }=inspectScene()
     ok(['bed','rails','frame'].every(k=>deck[k].instances===4),'Symmetry')
     for(const pose of [
-      {zoom:1.22,pitch:.39},{zoom:.275,pitch:.12},{zoom:2.08,pitch:1.41},{zoom:.5,pitch:.54,orbit:2.64},
-      {phase:'roll',overviewZoom:.72},{overviewZoom:3.2},{phase:'aim',top:true,mapZoom:4.7},{mapZoom:1}
+      {zoom:1.22,pitch:.39},{zoom:zoomLimits.near,pitch:.12},{zoom:zoomLimits.far,pitch:1.41},{zoom:.5,pitch:.54,orbit:2.64},
+      {phase:'roll',overviewZoom:zoomLimits.overview},{overviewZoom:3.2},{phase:'aim',top:true,mapZoom:4.7},{mapZoom:1}
     ]) {
       Object.assign(s,pose,{snap:true})
       render(g,s,0)
@@ -115,10 +134,10 @@ module.exports = async ({ win, w, wait, shot }) => {
     )
     assert.equal(result.scale, 2)
     if (width === 2560 && height === 1440 && dpi === 1) {
-      await shot('farTable', 'Object.assign(debugGame().s,{pitch:.49,zoom:2.08,orbit:0,snap:true})')
+      await shot('farTable', 'Object.assign(debugGame().s,{pitch:.49,zoom:debugGame().zoomLimits.far,orbit:0,snap:true})')
       await shot(
         'nearTable',
-        'Object.assign(debugGame().s,{pitch:.49,zoom:.275,orbit:0,snap:true})',
+        'Object.assign(debugGame().s,{pitch:.49,zoom:debugGame().zoomLimits.near,orbit:0,snap:true})',
       )
     }
     assert.deepEqual(result.output, [width, height])

@@ -1,9 +1,10 @@
-import { mapSpan, sightPitch } from '../aim.mjs'
+import { mapSpan, sightPitch, zoomLimits } from '../aim.mjs'
 import { clamp } from '../game.mjs'
 import { cross, norm } from './mesh.mjs'
 
 const { sin,cos,atan2,abs,sqrt,min,max,PI }=Math
 const near=.012, far=24
+const maxAimTan=.56 // 58.5° vertical at the widest, even against a wall
 const blend=(a,b,t)=>a+(b-a)*t
 const angleDiff=(a,b)=>atan2(sin(b-a),cos(b-a))
 export function smooth(a,b,x){
@@ -104,12 +105,16 @@ function clearance(g,yaw,pitch) {
   }
   return result
 }
-function eyeLimit(x,y,z,a,pitch) {
+function eyeLimit(x,y,z,a,pitch,overview=0) {
   const dx=-sin(a),dz=cos(a),h=cos(pitch)
-  let limit=(2.68-y)/max(.001,sin(pitch))
-  // Stay on the table side of the stools, back wall and booth lamps.
-  if(abs(dx)>.0001)limit=min(limit,((dx>0?3.08:-3.08)-x)/(h*dx))
-  if(abs(dz)>.0001)limit=min(limit,((dz>0?4.27:-2.63)-z)/(h*dz))
+  // Steep shots can rise above the open set instead of widening the lens.
+  const height=blend(2.68,4.65,smooth(.63,1.12,pitch))
+  let limit=(height-y)/max(.001,sin(pitch))
+  // The centred spectator camera clears the stools and booth lamps.
+  // Allow the extra travel gradually on the transition to that view.
+  const side=3.08+.57*overview
+  if(abs(dx)>.0001)limit=min(limit,((dx>0?side:-side)-x)/(h*dx))
+  if(abs(dz)>.0001)limit=min(limit,((dz>0?4.27:-2.63-.67*overview)-z)/(h*dz))
   return limit
 }
 function shootPose(g,s) {
@@ -123,25 +128,37 @@ function shootPose(g,s) {
   const shift=-.37-.018*lift
   const scale=.389+.098*lift
   const fit=length*(sin(pitch)/((.68-shift)*scale)-cos(pitch))
-  const ideal=max(base,fit)*s.zoom/1.22
-  const dist=clamp(ideal,.34,eyeLimit(x,r,z,yaw,pitch))
-  const tan=clamp(scale*ideal/dist,.092,1.28)
+  // Compress the travel before hitting the room boundary. Clamping the
+  // field of view alone would leave a dead zone at the end of the wheel.
+  const limit=eyeLimit(x,r,z,yaw,pitch)
+  const unit=max(base,fit)/1.22
+  const closest=unit*zoomLimits.near
+  const furthest=min(max(l*zoomLimits.far,fit),limit*maxAimTan/scale)
+  const t=(s.zoom-zoomLimits.near)/(zoomLimits.far-zoomLimits.near)
+  const ideal=blend(closest,furthest,clamp(t,0,1))
+  const dist=clamp(ideal,.34,limit)
+  const tan=scale*ideal/dist
   return {x,y:r,z,yaw,pitch,dist,tan,shift}
 }
 function watchPose(g,s,aspect) {
   const {w,l}=g.t
   const yaw=s.watchYaw??0, pitch=s.watchPitch??1.03
-  const dist=min(2.35*l,eyeLimit(0,0,0,yaw,pitch))
-  const shift=-.055
-  let tan=.16
+  const dist=min(2.86*l,eyeLimit(0,0,0,yaw,pitch,1))
+  const sa=sin(yaw),ca=cos(yaw),sp=sin(pitch),cp=cos(pitch)
+  let tan=.16, bottom=Infinity, top=-Infinity
   for(const x of [w+.16,-w-.16])for(const z of [l+.16,-l-.16]) {
-    const along=sin(yaw)*x-cos(yaw)*z
-    const across=cos(yaw)*x+sin(yaw)*z
-    const depth=dist+cos(pitch)*along-.054*sin(pitch)
-    const up=sin(pitch)*along+.054*cos(pitch)
-    tan=max(tan,abs(across)/(.9*aspect*depth),abs(up)/((up>0?.75:.86)*depth))
+    const along=sa*x-ca*z, across=ca*x+sa*z
+    const depth=dist+cp*along-.054*sp
+    const up=sp*along+.054*cp
+    tan=max(tan,abs(across)/(.9*aspect*depth))
+    bottom=min(bottom,up/depth)
+    top=max(top,up/depth)
   }
-  return {x:0,y:0,z:0,yaw,pitch,dist,tan:tan/s.overviewZoom,shift}
+  // Centre the projected rails. Fitting the longer half symmetrically used
+  // to waste much of the frame above the far rail on the snooker table.
+  tan=max(tan,(top-bottom)/1.61)
+  const shift=-.055-(top+bottom)*.5/tan
+  return {x:0,y:0,z:0,yaw,pitch,dist,tan:tan/max(zoomLimits.overview,s.overviewZoom),shift}
 }
 const fields=['x','y','z','pitch','dist','tan','shift']
 export function rig() {
@@ -162,7 +179,8 @@ export function rig() {
     const frozen=phase==='roll' && g.turn===(s.seat??0) && s.holdView && s.strokePose
     let target
     if(frozen) {
-      target={...s.strokePose,tan:s.strokePose.tan/s.overviewZoom}
+      const zoom=max(zoomLimits.overview,s.overviewZoom)
+      target={...s.strokePose,tan:min(maxAimTan,s.strokePose.tan/zoom)}
     }else if(watch)target=watchPose(g,s,aspect)
     else target=shootPose(g,s)
     if(phase==='strike')s.strokePose=target
@@ -172,16 +190,20 @@ export function rig() {
       const factor=1-Math.exp(-dt*blendSpeed)
       // Interpolate a pivot and polar coordinates. Chords through the
       // pivot would make the camera pass through the table on a half turn.
-      pose.yaw+=angleDiff(pose.yaw,target.yaw)*factor
-      for(const k of fields)pose[k]=blend(pose[k],target[k],factor)
+      // Let the view become exactly stationary once the remaining motion
+      // is subpixel. Otherwise the background cache keeps missing.
+      const delta=angleDiff(pose.yaw,target.yaw)
+      pose.yaw=abs(delta)<1e-6?target.yaw:pose.yaw+delta*factor
+      for(const k of fields)pose[k]=abs(target[k]-pose[k])<1e-6?target[k]:blend(pose[k],target[k],factor)
       if(!watch)pose.pitch=max(pose.pitch,clearance(g,pose.yaw,s.pitch)-.002)
     }
     previous=phase
     s.snap=false
     const {x,y,z,yaw,pitch,tan,shift}=pose
     const front=[sin(yaw)*cos(pitch),-sin(pitch),-cos(yaw)*cos(pitch)]
-    const d=min(pose.dist,eyeLimit(x,y,z,yaw,pitch))
+    const d=min(pose.dist,eyeLimit(x,y,z,yaw,pitch,clamp(1-y/g.t.r,0,1)))
     const eye=[x-d*front[0],y-d*front[1],z-d*front[2]]
-    return projection(eye,front,[0,1,0],tan*pose.dist/d,aspect,false,shift)
+    // An orbit can cross a closer wall between two valid poses.
+    return projection(eye,front,[0,1,0],min(tan*pose.dist/d,max(maxAimTan,tan)),aspect,false,shift)
   }
 }

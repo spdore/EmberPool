@@ -1,6 +1,46 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { frameSize, filterTexture } from '../app/clarity.mjs'
+import { background, coverage } from '../app/engine/retained.mjs'
+import { frameFloats } from '../app/engine/gpu.mjs'
+import { projection, writeCamera } from '../app/engine/camera.mjs'
+
+test('partial resolve includes old and new tiles, then forgets the old footprint',()=>{
+  const view=new Float32Array(40)
+  writeCamera(view,projection([0,2,0],[0,-1,0],[0,0,-1],1,2,true))
+  const area=coverage(384,192)
+  area.start(view)
+  area.effect([-1.5,.5,1,-1])
+  assert.equal(area.pack(),1)
+  assert.deepEqual([...area.spans.slice(0,4)],[-1,-1,-.5,0])
+  area.start(view,true)
+  area.effect([1.5,.5,1,-1])
+  assert.equal(area.pack(true),2)
+  assert.deepEqual([...area.spans.slice(0,8)],[-1,-1,-.5,0,.5,-1,1,0])
+  area.start(view,true)
+  assert.equal(area.pack(),0)
+  assert.equal(area.pack(true),1)
+  assert.deepEqual([...area.spans.slice(0,4)],[.5,-1,1,0])
+  area.start(view,true)
+  assert.equal(area.pack(true),0)
+})
+
+test('tile boundaries include adjacent filter taps and clip at the framebuffer edge',()=>{
+  const view=new Float32Array(40)
+  writeCamera(view,projection([0,2,0],[0,-1,0],[0,0,-1],1,2,true))
+  const area=coverage(384,192)
+  area.start(view)
+  area.effect([.08,.5,1,-1])
+  assert.equal(area.pack(),1)
+  assert.deepEqual([...area.spans.slice(0,4)],[-.5,-1,.5,0])
+  const odd=coverage(395,201)
+  odd.all()
+  assert.equal(odd.pack(),1)
+  assert.deepEqual([...odd.spans.slice(0,4)],[-1,-1,1,1])
+  const rectangles=[]
+  odd.regions((...r)=>rectangles.push(r))
+  assert.deepEqual(rectangles,[[0,0,395,201]])
+})
 
 test('frame size uses physical pixels even above 200 percent DPI', () => {
   for (const dpi of [1, 1.25, 1.5, 2, 2.5, 3]) {
@@ -13,6 +53,39 @@ test('frame size uses physical pixels even above 200 percent DPI', () => {
 test('4K coverage is four samples per output pixel', () => {
   const { w, h, samples } = frameSize(3840, 2160, 1, 8192)
   assert.deepEqual([w * samples, h * samples], [7680, 4320])
+})
+test('4K static frames resolve the existing colour without a second framebuffer',()=>{
+  const noop=()=>{}
+  const passes=[]
+  const cache=background({
+    createVertexArray:noop,createBuffer:noop,bindVertexArray:noop,bindBuffer:noop,
+    enableVertexAttribArray:noop,vertexAttribPointer:noop,vertexAttribDivisor:noop,
+    bindFramebuffer:noop,useProgram:p=>passes.push(p),drawArrays:noop
+  })
+  const table={},view=new Float32Array(frameFloats)
+  const draw=(moving=false)=>{
+    const reused=cache.begin(view,table,null,null,null,moving)
+    assert.equal(cache.tracked,null)
+    assert.equal(reused,cache.repeated)
+    cache.present('full','tiles',3840,2160)
+    return reused
+  }
+  cache.resize(7680,4320,true)
+  assert.equal(draw(),false)
+  assert.equal(draw(),true)
+  view[40]=.1 // white moves
+  assert.equal(draw(),false)
+  assert.equal(draw(),true)
+  view[0]=1 // camera moves
+  assert.equal(draw(),false)
+  assert.equal(draw(true),false)
+  assert.equal(draw(),false) // first clean frame after an effect
+  assert.equal(draw(),true)
+  cache.resize(7680,4320,false)
+  assert.equal(draw(),false)
+  assert.deepEqual(passes,Array(9).fill('full'))
+  assert.equal(cache.stats.bytes,0)
+  assert.equal(cache.stats.captures,0)
 })
 test('one output pixel per physical pixel at fractional Windows scaling', () => {
   const { w, h, samples } = frameSize(1706.671875, 897.328125, 1.5, 16384)

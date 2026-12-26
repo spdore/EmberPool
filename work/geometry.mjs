@@ -3,8 +3,51 @@ import assert from 'node:assert/strict'
 import { buildTable } from '../app/engine/table.mjs'
 import { buildRoom, bottleProfile } from '../app/engine/room.mjs'
 import { attributes, recordSize } from '../app/engine/instances.mjs'
+import { frustum, visibleSet } from '../app/engine/bounds.mjs'
+import { projection, writeCamera, project } from '../app/engine/camera.mjs'
 import { stride } from '../app/engine/mesh.mjs'
 import { table } from '../app/game.mjs'
+
+test('frustum agrees with the shifted perspective and orthographic projections',()=>{
+  const view=new Float32Array(20),planes=new Float32Array(24)
+  const viewport={width:1280,height:720}
+  const records=[]
+  for(let x=-4;x<=4;x++)for(let z=-6;z<=6;z++)records.push([x,.11,z,0])
+  const batch=visibleSet({pos:[0,0,0],count:1,records})
+  for(const ortho of [true,false])for(const shift of [-.37,0,.29]){
+    const c=projection([.2,1.1,1.8],[.13,-.32,-1],[0,1,0],.64,16/9,ortho,shift)
+    writeCamera(view,c)
+    frustum(view,planes)
+    batch.update(planes)
+    const visible=[...batch.indices.slice(0,batch.count)]
+    assert(visible.length>0 && visible.length<records.length)
+    for(const [i,[x,y,z]] of records.entries()){
+      const [u,v,d]=project(c,viewport,x,z,y)
+      if(d>.012 && d<24 && u>=0 && u<=1280 && v>=0 && v<=720)assert(visible.includes(i))
+      if(d<0 || d>24.1 || u< -5 || u>1285 || v< -5 || v>725)assert(!visible.includes(i))
+    }
+    assert.equal(batch.update(planes),false)
+  }
+})
+
+test('culling keeps partial meshes, depth bounds and glass order across batch changes',()=>{
+  const view=new Float32Array(20),planes=new Float32Array(24)
+  const records=[[-1.2,0,-2,1,.3,.1,.1],[1.2,0,-2,1,.3,.1,.1],
+    [-.96,0,-2,0],[.96,0,-2,0],[0,0,1,0],[0,0,-25,0],[0,0,-.005,0],
+    [0,0,-.02,0],[0,0,-23.9,0],[0,0,-24.1,1,.1,.1,.1]]
+  const batch=visibleSet({pos:[0,0,0],count:1,records})
+  const check=(x,ids)=>{
+    writeCamera(view,projection([x,0,0],[0,0,-1],[0,1,0],1,1,true))
+    frustum(view,planes)
+    assert.equal(batch.update(planes),true)
+    assert.deepEqual([...batch.indices.slice(0,batch.count)],ids)
+    assert.equal(batch.update(planes),false)
+  }
+  check(-.1,[0,1,2,7,8,9])
+  check(.1,[0,1,3,7,8,9])
+  check(10,[])
+  check(0,[0,1,2,3,7,8,9])
+})
 
 function checkMesh(mesh) {
   const {data,indices,count}=mesh.finish()
@@ -59,6 +102,14 @@ for(const sn of [false,true]){
     const t=table(sn)
     const {bed,rails,frame,signs}=buildTable(t)
     for(const mesh of [bed,rails,frame,signs])checkMesh(mesh)
+    // The end rail reaches the mirror plane without a seam under the logo.
+    const joint=[]
+    for(let i=0;i<frame.count;i++){
+      const [x,y,z]=frame.pos.subarray(i*9,i*9+3)
+      if(x===0 && y>.04 && z>t.l+.05 && z<t.l+.12)joint.push(i)
+    }
+    assert(joint.length>0)
+    for(const i of joint)assert.equal(frame.normal[18*i+6],0)
     for(const mesh of [bed,frame]){
       const p=mesh.pos
       for(let i=0;i<mesh.count*9;i+=9) {

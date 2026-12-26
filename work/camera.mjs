@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Game } from '../app/game.mjs'
-import { resetLens } from '../app/aim.mjs'
+import { resetLens, zoomLimits, zoomMap } from '../app/aim.mjs'
 import { onTable, pick, project, rig, writeCamera } from '../app/engine/camera.mjs'
 
 for(const sn of [false,true]) {
@@ -12,7 +12,7 @@ for(const sn of [false,true]) {
     const s={phase:'aim',aim:0}
     const update=rig()
     resetLens(s)
-    for(const zoom of [.275,1.22,2.08])for(const pitch of [.084,.49,1.47])
+    for(const zoom of [zoomLimits.near,1.22,zoomLimits.far])for(const pitch of [.084,.49,1.47])
       for(const [x,z] of [[0,0],[w-r,.3],[-w+r,-.24],[.26,l-r],[-.32,-l+r]]) {
         Object.assign(g.cue,{x,z})
         for(let j=0;j<360;j+=2) {
@@ -26,6 +26,64 @@ for(const sn of [false,true]) {
           assert(Math.hypot(a.x-x,a.z-z)<1e-8)
         }
       }
+  })
+  test(name+' wheel travels smoothly without a wide lens or shrinking the cue too far',()=>{
+    const g=new Game(sn), {w,l,r}=g.t
+    const view={width:1280,height:720}
+    const s={phase:'aim',aim:0}
+    resetLens(s)
+    const update=rig()
+    const size=zoom=>{
+      Object.assign(s,{zoom,snap:true})
+      const c=update(g,s,0,16/9)
+      assert(2*Math.atan(1/c.sy)<59*Math.PI/180)
+      return r*c.sy*view.height/project(c,view,g.cue.x,g.cue.z,r)[2]
+    }
+    assert(size(zoomLimits.far)>(sn?18:28))
+    for(const [x,z] of [[0,0],[w-r,.3],[-w+r,-.24],[.26,l-r],[-.32,-l+r]]){
+      Object.assign(g.cue,{x,z})
+      for(const pitch of [.084,.49,1.08,1.47])for(let j=0;j<360;j+=10){
+        Object.assign(s,{pitch,aim:j*Math.PI/180})
+        let last=Infinity
+        for(const zoom of [zoomLimits.near,.4,.72,1.22,1.35,zoomLimits.far]){
+          const d=size(zoom)
+          assert(d<last)
+          last=d
+        }
+        assert(last>=.82*size(1.22))
+        assert.equal(size(2.08),last) // a legacy saved zoom must also obey the limit
+      }
+    }
+    zoomMap(s,g.t,.01,.2,.3,16/9)
+    assert(s.mapZoom>=.84 && s.mapZoom<1)
+    assert(s.mapX===0 && s.mapZ===0)
+  })
+  test(name+' widest spectator shot fits the pockets even from the bar',()=>{
+    const g=new Game(sn),view={width:1280,height:720}
+    const s={phase:'roll',aim:0}
+    resetLens(s)
+    s.overviewZoom=zoomLimits.overview
+    for(const watchPitch of [.31,.48,.78,.95,1.08,1.47])for(let j=0;j<360;j+=4){
+      Object.assign(s,{watchPitch,watchYaw:j*Math.PI/180})
+      const c=rig()(g,s,0,16/9)
+      assert(2*Math.atan(1/c.sy)<66*Math.PI/180)
+      for(const p of g.t.pockets){
+        const [x,y]=project(c,view,p.x,p.z)
+        assert(x>0 && x<view.width && y>0 && y<view.height)
+      }
+    }
+  })
+  test(name+' resting camera reaches an exactly reusable view after a transition',()=>{
+    const g=new Game(sn),s={phase:'aim',aim:3.1}
+    resetLens(s)
+    const update=rig()
+    update(g,s,0,16/9)
+    Object.assign(s,{phase:'roll',watchYaw:-3.1})
+    for(let i=0;i<150;i++)update(g,s,1/60,16/9)
+    const resting=update(g,s,1/60,16/9)
+    assert.deepEqual(resting,rig()(g,s,0,16/9))
+    s.watchYaw+=.00003
+    assert.notDeepEqual(update(g,s,1/60,16/9),resting)
   })
   test(name+' exact picking follows the visible sphere in perspective and overhead',()=>{
     const g=new Game(sn), {r}=g.t

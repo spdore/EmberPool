@@ -1,5 +1,5 @@
 import { fullScreen, program, link } from './engine/gpu.mjs'
-import { background } from './engine/retained.mjs'
+import { background, tileVertex } from './engine/retained.mjs'
 
 export function frameSize(width,height,ratio,limit){
   const w=Math.max(1,Math.round(width*ratio)), h=Math.max(1,Math.round(height*ratio))
@@ -15,7 +15,6 @@ export function filterTexture(gl,target,ext,level) {
 // The four taps around the centre only adjust low contrast details. Each
 // bilinear centre is the linear average of one 2 x 2 group of HDR samples.
 export const resolve=`
-in vec2 st;
 out vec4 pixel;
 uniform sampler2D source;
 uniform vec2 stepSize;
@@ -28,6 +27,7 @@ vec3 film(vec3 c){
   return mix(rgb*12.92,1.055*pow(rgb,vec3(.41666667))-.055,step(.0031308,rgb));
 }
 void main(){
+  vec2 st=gl_FragCoord.xy*stepSize;
   vec2 dx=vec2(stepSize.x,0.),dy=vec2(0.,stepSize.y);
   vec3 c=texture(source,st).rgb;
   vec3 surround=.25*(texture(source,st-dx).rgb+texture(source,st+dx).rgb+
@@ -45,7 +45,7 @@ export function createFrame(gl,viewport) {
     ...gl.getParameter(gl.MAX_VIEWPORT_DIMS))
   const floating=!!(gl.getExtension('EXT_color_buffer_float')||gl.getExtension('EXT_color_buffer_half_float'))
   const pass=link(gl,program(gl,'HDR',fullScreen,resolve),{source:0})
-  const stepSize=gl.getUniformLocation(pass,'stepSize')
+  const partial=link(gl,program(gl,'HDR tiles',tileVertex,resolve),{source:0})
   const fbo=gl.createFramebuffer()
   const base=background(gl)
   let target, depth, scale, ratio, hdr, width, height, w, h
@@ -90,11 +90,13 @@ export function createFrame(gl,viewport) {
     h=canvas.height=size.h
     if(!allocate(size.samples,floating) && !(floating && allocate(size.samples,false)) && !allocate(1,false))
       throw Error('此设备无法分配当前分辨率的画面缓冲')
-    gl.useProgram(pass)
-    gl.uniform2f(stepSize,1/w,1/h)
+    for(const p of [pass,partial]){
+      gl.useProgram(p)
+      gl.uniform2f(gl.getUniformLocation(p,'stepSize'),1/w,1/h)
+    }
     base.resize(width,height,hdr)
   }
-  function draw(view,table){
+  function draw(view,table,cue,paths,animated){
     if(ratio!==window.devicePixelRatio)resize()
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D,null)
@@ -103,23 +105,20 @@ export function createFrame(gl,viewport) {
     gl.enable(gl.DEPTH_TEST)
     gl.depthMask(true)
     gl.disable(gl.BLEND)
-    if(base.begin(view,table,fbo))return true
+    if(base.begin(view,table,fbo,cue,paths,animated))return true
     gl.clearColor(.008,.004,.003,1)
     gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)
     return false
   }
   function finish(){
     if(!base.tracked)gl.invalidateFramebuffer(gl.FRAMEBUFFER,[gl.DEPTH_ATTACHMENT])
-    gl.bindFramebuffer(gl.FRAMEBUFFER,null)
     gl.disable(gl.DEPTH_TEST)
     gl.disable(gl.BLEND)
     gl.disable(gl.CULL_FACE)
     gl.viewport(0,0,w,h)
-    gl.useProgram(pass)
-    gl.bindVertexArray(null)
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D,target)
-    gl.drawArrays(gl.TRIANGLES,0,3)
+    base.present(pass,partial,w,h)
   }
   // The uncapped desktop can queue hundreds of ms without backpressure.
   // Web browsers already pace presentation. Limit desktop to two in flight.

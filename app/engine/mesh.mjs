@@ -89,7 +89,7 @@ export class Mesh {
     this.quad(k,k+1,k+2,k+3)
   }
   // Put subdivisions only on the bevel. Each flat face has one central quad.
-  box(m,x,y,z,w,h,d,bevel=0,segments=1) {
+  box(m,x,y,z,w,h,d,bevel=0,segments=1,openLeft=false) {
     const half=[w*.5,h*.5,d*.5]
     const r=min(bevel, ...half)*.999
     const edge=half.map(q=>q-r)
@@ -102,11 +102,17 @@ export class Mesh {
     const p=[0,0,0], n=[0,0,0], c=[0,0,0]
     for (let axis=0;axis<3;axis++) {
       const a=(axis+1)%3, b=(axis+2)%3
+      // A mirrored rail ends on its symmetry plane with a full section.
+      // Skip the internal cap and the bevel strips around that cap.
+      const i0=openLeft && r && a===0?segments:0
+      const j0=openLeft && r && b===0?segments:0
+      const columns=step-i0
       for (let sign of [-1,1]){
+        if(openLeft && axis===0 && sign<0)continue
         p[axis]=half[axis]*sign
-        for(let j=0;j<step;j++) {
+        for(let j=j0;j<step;j++) {
           p[b]=coord(j,b)
-          for(let i=0;i<step;i++){
+          for(let i=i0;i<step;i++){
             p[a]=coord(i,a)
             if (r) {
               let len=0
@@ -120,6 +126,7 @@ export class Mesh {
                 n[l]*=inv
                 c[l]+=n[l]*r
               }
+              if(openLeft && p[0]<0)c[0]=-half[0]
             } else {
               for(let l=0;l<3;l++){
                 c[l]=p[l]
@@ -129,7 +136,7 @@ export class Mesh {
             const u=(axis===0?-c[2]/d:c[0]/w)*sign+.5
             const v=(axis===1?-c[2]/d:c[1]/h)+.5
             const k=this.vertex(m,x+c[0],y+c[1],z+c[2],n[0],n[1],n[2],u,v)
-            if(i && j)this.quad(k-step-1,k-step,k,k-1,sign<0)
+            if(i>i0 && j>j0)this.quad(k-columns-1,k-columns,k,k-1,sign<0)
           }
         }
       }

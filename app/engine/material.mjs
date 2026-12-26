@@ -73,8 +73,8 @@ if(visibility<.002)discard;
 opacity=visibility;
 `
 const inlay=`
-  float theta=atan(local.y,local.x);
-  float angle=acos(clamp(cos(6.*theta),-1.,1.))/6.;
+  // Fold the shaft's angular coordinate onto the nearest of six inlays.
+  float angle=abs(mod(theta+.523598776,1.047197551)-.523598776);
   float taper=clamp((local.z-.529)/.268,0.,1.);
   float edge=angle-.376*taper;
   float aa=max(.0001,.5*fwidth(edge));
@@ -115,7 +115,8 @@ export function surfaceShader(kind) {
     vec3 n=normalize(N);
     vec2 coord;
     #ifdef CUE
-      coord=vec2(local.z*1.14,atan(local.y,local.x)*.02864789);
+      float theta=atan(local.y,local.x);
+      coord=vec2(local.z*1.14,theta*.02864789);
       if(kind==14)color=mix(vec3(.0976,.0356,.0203),vec3(.0307,.2345,.4125),tip.w);
     #else
       coord=params.w>.5?vec2(wp.z+wp.y*.36,wp.x+wp.y):vec2(wp.x+wp.y*.47,wp.z+wp.y);
@@ -126,8 +127,7 @@ export function surfaceShader(kind) {
     ${felt?`
       float grain=texture(fibre,coord,-.32).r;
       relief=texture(weave,coord*2.53,-.24).rgb;
-      vec3 nap=texture(weave,coord*.34,-.22).rgb;
-      color*=grain/.68*(.887+.16*relief.b)*(1.+.19*(nap.b-.72)+.065*(nap.r-.5));
+      color*=grain/.68*(.887+.16*relief.b);
       gain=1.28;`:`
       if(kind==1 || kind==4){
         vec4 wood=texture(timber,coord,-.32);

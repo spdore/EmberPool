@@ -2,7 +2,7 @@ import { setupMusic } from './music.mjs'
 import { cards,available } from './skills.mjs'
 import { lobby } from './rooms.mjs'
 import { Game, dt, clamp, angle } from './game.mjs'
-import { dragAngle, tapAngle, holdAngle, zoomMap, panMap, resetLens, wheelScale, lowLens, shotLens } from './aim.mjs'
+import { dragAngle, tapAngle, holdAngle, zoomMap, panMap, resetLens, wheelScale, lowLens, shotLens, zoomLimits } from './aim.mjs'
 import { planShot, options, trace } from './ai.mjs'
 import { render, init, world, rebuild, pickAim, submitted, viewport, canRender } from './scene.mjs'
 const $ = (sel) => document.querySelector(sel),
@@ -820,10 +820,10 @@ canvas.addEventListener(
         viewport.width / viewport.height,
       )
     else if (g.turn !== (s.seat ?? 0) || ['roll', 'end', 'wait'].includes(s.phase))
-      s.overviewZoom = clamp(s.overviewZoom * scale, 0.72, 3.2)
+      s.overviewZoom = clamp(s.overviewZoom * scale, zoomLimits.overview, 3.2)
     else {
       s.beforeLow=null
-      s.zoom = clamp(s.zoom / scale, 0.275, 2.08)
+      s.zoom = clamp(s.zoom / scale, zoomLimits.near, zoomLimits.far)
     }
   },
   { passive: false },
