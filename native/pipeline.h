@@ -10,6 +10,7 @@ enum Pass {
     BALL,CONTACT,STAMP,GLOW,PATH,TOP_PATH,PULSE,RUB,DUST,OVERLAY,PASS_COUNT
 };
 static ID3D12PipelineState *pipe[PASS_COUNT];
+#include "counters.h"
 static void make_pipe(enum Pass id,const char *vert,const char *frag,int layout,int cull,int zmode,int blend,DXGI_FORMAT format) {
     static const D3D12_INPUT_ELEMENT_DESC mesh[]={
         {"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,0,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
@@ -100,6 +101,7 @@ static void pipelines_init(void) {
     if(draw_hud)make_pipe(OVERLAY,"vs_overlay","ps_overlay",STAMPS,0,Z_NONE,ALPHA,RGBA);
 }
 static void set_pass(enum Pass id,int strip){
+    if(__builtin_expect(counts.active,0))counters_open(id);
     if(last_pso!=pipe[id]){
         last_pso=pipe[id];CMD(SetPipelineState,last_pso);
     }

@@ -110,6 +110,8 @@ static int listed(const wchar_t *p,const char *value){
 }
 static void tests(LPWSTR args,double start){
     int profile=wcsstr(args,L"--profile")!=NULL,bench=wcsstr(args,L"--bench")!=NULL;
+    int counters=wcsstr(args,L"--counts")!=NULL;
+    if(counters && (profile||bench))fatal("Run counters independently of timing");
     const wchar_t *duration=wcsstr(args,L"--seconds="),*scenes=wcsstr(args,L"--scenes=");
     double length=duration?limit(wcstod(duration+10,NULL),.25,90.):3.3;
     const wchar_t *trace=wcsstr(args,L"--frames=");
@@ -127,6 +129,17 @@ static void tests(LPWSTR args,double start){
         finish_screen();
         int examine=wcsstr(args,L"--compare")!=NULL;
         double t=0.;
+        if(counters){
+            counters_start();
+            for(int k=0;k<COUNTER_FRAMES;k++){
+                double dt=1./30.;
+                act(i,(k+1)*dt,dt);
+                counters_close();
+                finish_screen();
+            }
+            counters_finish(cases[i]);
+            continue;
+        }
         int frames=(i==SKILL||i==ROLL||i==STADIUM||i==CHALKING)?47:6;
         double step=examine?.001:1./75.;
         if(examine){
