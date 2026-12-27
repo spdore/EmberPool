@@ -66,7 +66,8 @@ for (const f of fs.readdirSync(stage, { recursive: true })) {
     throw new Error('Unexpected staged file: ' + f)
 }
 await createPackage(stage, path.join(out, 'resources/app.asar'))
-fs.copyFileSync('node_modules/three/LICENSE', path.join(out, 'LICENSE.three.txt'))
+// Keep the original attribution without installing the old renderer.
+fs.copyFileSync('work/LICENSE.three.txt', path.join(out, 'LICENSE.three.txt'))
 files.push('resources\\app.asar', 'LICENSE.three.txt')
 for (const f of fs.readdirSync(out, { recursive: true })) {
   if (fs.statSync(path.join(out, f)).isFile() && !files.includes(f))

@@ -19,8 +19,7 @@
     "@electron/asar": "^4.3.4",
     "electron": "^45.8.2",
     "esbuild": "^0.28.2",
-    "rcedit": "^5.0.2",
-    "three": "^0.180.0"
+    "rcedit": "^5.0.2"
   },
   "devDependencies": {
     "7zip-bin": "^5.2.0",
