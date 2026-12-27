@@ -10,8 +10,17 @@ float4 ps_mip(Full input):SV_Target {
     return pyramid.SampleLevel(clampLinear,float3(input.st,0.),0.);
 }
 #include "output.hlsli"
+// Use identical coordinates for the fullscreen triangle and every retained
+// rectangle. Interpolated UVs depend on the primitive and driver. On a
+// fused MAD, a negative residual means the multiply rounded up. Step back
+// one ULP to match the truncation of the reference fullscreen interpolator.
+float2 displayUV(float2 pixel) {
+    precise float2 uv=pixel*canvas.xy;
+    precise float2 residual=mad(pixel,canvas.xy,-uv);
+    return asfloat(asuint(uv)-uint2(residual<0.));
+}
 float4 resolveHDR(Full input) {
-    float2 st=input.st,dx=float2(canvas.x,0.),dy=float2(0.,canvas.y);
+    float2 st=displayUV(input.pos.xy),dx=float2(canvas.x,0.),dy=float2(0.,canvas.y);
     float3 c=source.SampleLevel(clampLinear,st,0.).rgb;
     float3 surround=.25*(source.SampleLevel(clampLinear,st-dx,0.).rgb+source.SampleLevel(clampLinear,st+dx,0.).rgb+
         source.SampleLevel(clampLinear,st-dy,0.).rgb+source.SampleLevel(clampLinear,st+dy,0.).rgb);
@@ -23,7 +32,7 @@ float4 ps_resolve(Full input):SV_Target {
 float4 ps_resolve_tile(float4 pos:SV_Position):SV_Target {
     Full input;
     input.pos=pos;
-    input.st=pos.xy*canvas.xy;
+    input.st=0.;
     return resolveHDR(input);
 }
 float4 vs_tile(Stamp a,uint id:SV_VertexID):SV_Position {

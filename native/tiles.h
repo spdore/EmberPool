@@ -170,7 +170,8 @@ static void restore_tiles(void){
 }
 // A swap buffer may be several frames old. Restore its own previous footprint
 // plus today's. The three-sample margin in mark covers neighbour taps.
-// FLIP_DISCARD, HUD, resize, lens changes and reprojection invalidate reuse.
+// FLIP_DISCARD, resize, lens changes and reprojection invalidate reuse.
+// Display-space controls register their own regions after scene resolve.
 static void resolve_tiles(int overlay){
     if(!keep_backbuffers || !cache.track || overlay){
         cache.valid=0;
