@@ -25,7 +25,7 @@ static void read_view(int slot,Image image) {
     }
     DEV(CreateShaderResourceView,image.r,&v,descriptor(&textures,slot));
 }
-static Image image_alloc(int w,int h,DXGI_FORMAT fmt,int n,int faces,D3D12_RESOURCE_FLAGS flags,State start) {
+static Image create_image(int w,int h,DXGI_FORMAT fmt,int n,int faces,D3D12_RESOURCE_FLAGS flags,State start,int optional) {
     D3D12_RESOURCE_DESC d={.Dimension=D3D12_RESOURCE_DIMENSION_TEXTURE2D,.Width=w,.Height=h,
         .DepthOrArraySize=faces,.MipLevels=n,.Format=fmt,.SampleDesc={1,0},.Flags=flags};
     if(building_scene && coverage>1){
@@ -42,7 +42,10 @@ static Image image_alloc(int w,int h,DXGI_FORMAT fmt,int n,int faces,D3D12_RESOU
         clear.Color[0]=.008f;clear.Color[1]=.004f;clear.Color[2]=.003f;clear.Color[3]=1.;
         use=&clear;
     }
-    return (Image){memory(D3D12_HEAP_TYPE_DEFAULT,&d,start,use),fmt==DEPTH?DXGI_FORMAT_R32_FLOAT:fmt,w,h,n,faces,d.SampleDesc.Count};
+    return (Image){allocate_memory(D3D12_HEAP_TYPE_DEFAULT,&d,start,use,optional),fmt==DEPTH?DXGI_FORMAT_R32_FLOAT:fmt,w,h,n,faces,d.SampleDesc.Count};
+}
+static Image image_alloc(int w,int h,DXGI_FORMAT fmt,int n,int faces,D3D12_RESOURCE_FLAGS flags,State start){
+    return create_image(w,h,fmt,n,faces,flags,start,0);
 }
 static Image canvas_image(int w,int h,DXGI_FORMAT fmt,int faces,int n) {
     return image_alloc(w,h,fmt,n,faces,D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,COLOR_WRITES);

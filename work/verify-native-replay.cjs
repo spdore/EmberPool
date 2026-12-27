@@ -10,9 +10,12 @@ const sizes=(env.BENCH_RES||'1197x723,2560x1440').split(',')
 const modes=(env.GAME_MODES||'eight,sn').split(',')
 const hud=env.BENCH_HUD!=='0',sse2=env.TEST_SSE2==='1'
 const strokes=env.TEST_STROKES==='1'
+const budget=env.TEST_CACHE_MIB
+if(budget!==undefined)assert(/^\d{1,5}$/.test(budget))
 assert(sizes.every(s=>/^\d+x\d+$/.test(s)))
 assert(modes.every(s=>s==='eight'||s==='sn'))
 const result={source:path.basename(source),candidate:path.basename(candidate),hud,sse2,strokes,runs:[]}
+if(budget!==undefined)result.cacheMiB=Number(budget)
 fs.mkdirSync('work/reports',{recursive:true})
 fs.mkdirSync('work/native',{recursive:true})
 let bad=0,total=0
@@ -22,6 +25,7 @@ for(const size of sizes)for(const mode of modes){
     const args=['--test','--replay','--size='+size]
     if(strokes)args.push('--strokes')
     if(reference)args.push('--all','--uncached','--full-resolve')
+    if(!reference && budget!==undefined)args.push('--cache-mib='+budget)
     if(!reference&&sse2)args.push('--sse2')
     if(hud)args.push('--hud')
     if(mode==='sn')args.push('--sn')
@@ -45,14 +49,18 @@ for(const size of sizes)for(const mode of modes){
     if(reference)assert.equal(Number(hits),0)
     const restored=strokes?Number(log.match(/Strokes: 4, restored from underlay: (\d+)/)?.[1]):0
     assert.ok(Number.isFinite(restored))
-    if(strokes && !reference && w*h*4<=18000000 && w<=2560 && h<=1440)assert.ok(restored>0)
-    return {hashes,hits:Number(hits),restored}
+    const unavailable=log.includes('Snapshot unavailable')
+    if(!reference && w*h*48>Number(budget)*1048576)assert(unavailable,'Ignoring the simulated cap')
+    if(unavailable)assert.equal(Number(hits),0)
+    if(strokes && !reference && !unavailable && w<=2560 && h<=1440)assert.ok(restored>0)
+    return {hashes,hits:Number(hits),restored,unavailable}
   }
   const a=capture(true),b=capture(false)
   assert.equal(a.hashes.length,b.hashes.length)
   const errors=a.hashes.map((x,i)=>x===b.hashes[i]?-1:i).filter(x=>x!==-1)
   const run={size,mode,frames:a.hashes.length,reused:b.hits,restored:b.restored,errors}
-  if(w*h*4<=18000000)assert(run.reused>100)
+  if(b.unavailable)run.fallback=true
+  else if(w*h*4<=36000000)assert(run.reused>100)
   if(errors.length&&!bad){
     const frame=errors[0],ref=capture(true,frame),output=capture(false,frame)
     let changes=0,max=0,x0=w,x1=-1,y0=h,y1=-1

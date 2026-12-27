@@ -19,6 +19,7 @@ static struct {
     UnderBall under[22*16];
     unsigned saved,restored;
     size_t patch_bytes;
+    uint64_t ceiling;
     int skip_underlay;
     float objects[304-32];
     RectStamp spans[MAX_SPANS];
@@ -26,19 +27,52 @@ static struct {
     float pose[24];
     unsigned hits,misses;
 } cache;
-static void reset_cache(int w,int h){
+// Query the adapter that actually owns the scene after the required render
+// targets exist. Do this only on resize. The snapshot is optional and gets
+// no more than one quarter of the process budget, leaving driver headroom.
+static int cache_fits(uint64_t samples_needed){
+    const uint64_t need=samples_needed*(HDR==DXGI_FORMAT_R11G11B10_FLOAT?8:12);
+    if(need>cache.ceiling)return 0;
+    IDXGIAdapter3 *adapter=NULL;
+    if(SUCCEEDED(INV(factory,EnumAdapterByLuid,render_adapter,IID_CREATE(IDXGIAdapter3,adapter)))){
+        DXGI_QUERY_VIDEO_MEMORY_INFO info;
+        HRESULT result=INV(adapter,QueryVideoMemoryInfo,0,DXGI_MEMORY_SEGMENT_GROUP_LOCAL,&info);
+        RELEASE(adapter);
+        if(SUCCEEDED(result) && info.Budget){
+            uint64_t free_bytes=info.CurrentUsage<info.Budget?info.Budget-info.CurrentUsage:0;
+            log_line("Local budget %llu MiB, available %llu MiB, snapshot %.1f MiB",
+                     info.Budget>>20,free_bytes>>20,need/1048576.);
+            return need<=info.Budget/4 && need+(128u<<20)<=free_bytes;
+        }
+    }
+    return samples_needed<=18000000;
+}
+static void free_cache(void){
     RELEASE(cache.color.r);RELEASE(cache.depth.r);
+}
+static void reset_cache(int w,int h){
     cache.ready=cache.age=cache.track=cache.valid=cache.baked_bodies=0;
     cache.saved=0;
     cache.w=w;cache.h=h;
     cache.cols=(w+TILE-1)/TILE;
     cache.rows=(h+TILE-1)/TILE;
-    if(!cache.enabled || (uint64_t)w*h*coverage>18000000 || cache.cols>MAX_COLS || cache.rows>MAX_ROWS)return;
-    cache.color=image_alloc(w,h,HDR,1,1,D3D12_RESOURCE_FLAG_NONE,SAMPLING);
-    cache.depth=image_alloc(w,h,DEPTH,1,1,D3D12_RESOURCE_FLAG_NONE,SAMPLING);
-    read_view(14,cache.color);
-    read_view(15,cache.depth);
-    cache.ready=1;
+    uint64_t pixels=(uint64_t)w*h*coverage;
+    int possible=cache.enabled && pixels<=36000000 && cache.cols<=MAX_COLS && cache.rows<=MAX_ROWS;
+    if(possible && cache_fits(pixels)){
+        cache.color=create_image(w,h,HDR,1,1,D3D12_RESOURCE_FLAG_NONE,SAMPLING,1);
+        if(cache.color.r)cache.depth=create_image(w,h,DEPTH,1,1,D3D12_RESOURCE_FLAG_NONE,SAMPLING,1);
+        if(cache.color.r && cache.depth.r){
+            read_view(14,cache.color);
+            read_view(15,cache.depth);
+            cache.ready=1;
+            return;
+        }
+        free_cache();
+    }
+    // Drop obsolete descriptors after a resize to an uncached mode.
+    read_view(14,(Image){.format=HDR,.levels=1,.ms=coverage});
+    read_view(15,(Image){.format=DXGI_FORMAT_R32_FLOAT,.levels=1,.ms=coverage});
+    if(cache.enabled)log_line("Snapshot unavailable, drawing complete frames");
 }
 // Keep the empty bounds beyond the guard band, or wholly off-screen
 // objects would invalidate a tile along the nearest edge every frame.

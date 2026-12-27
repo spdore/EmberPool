@@ -65,6 +65,7 @@ static HANDLE event_done;
 static uint64_t issued;
 static Page pages[IN_FLIGHT],*page;
 static IDXGIFactory4 *factory;
+static LUID render_adapter;
 static IDXGISwapChain3 *swap;
 static int keep_backbuffers;
 static BOOL allow_tearing;
@@ -106,11 +107,17 @@ static void barrier(Resource *r,State from,State to,unsigned sub) {
     CMD(ResourceBarrier,1,&b);
 }
 static void change(Resource *r,State from,State to){barrier(r,from,to,ALL_SUB);}
-static Resource *memory(D3D12_HEAP_TYPE type,const D3D12_RESOURCE_DESC *d,State initial,const D3D12_CLEAR_VALUE *clear) {
+static Resource *allocate_memory(D3D12_HEAP_TYPE type,const D3D12_RESOURCE_DESC *d,State initial,
+                                 const D3D12_CLEAR_VALUE *clear,int optional) {
     D3D12_HEAP_PROPERTIES h={.Type=type,.CreationNodeMask=1,.VisibleNodeMask=1};
     Resource *r=NULL;
-    VERIFY(DEV(CreateCommittedResource,&h,D3D12_HEAP_FLAG_NONE,d,initial,clear,IID_CREATE(ID3D12Resource,r)));
+    HRESULT result=DEV(CreateCommittedResource,&h,D3D12_HEAP_FLAG_NONE,d,initial,clear,IID_CREATE(ID3D12Resource,r));
+    if(optional && result==E_OUTOFMEMORY)return NULL;
+    VERIFY(result);
     return r;
+}
+static Resource *memory(D3D12_HEAP_TYPE type,const D3D12_RESOURCE_DESC *d,State initial,const D3D12_CLEAR_VALUE *clear){
+    return allocate_memory(type,d,initial,clear,0);
 }
 static Resource *bytes(size_t size,D3D12_HEAP_TYPE heap,State initial){
     D3D12_RESOURCE_DESC d={.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER,.Width=size,.Height=1,.DepthOrArraySize=1,
@@ -238,6 +245,7 @@ static void gpu_init(void) {
         if(SUCCEEDED(status))break;
         ceiling=info.DedicatedVideoMemory;skipped=after;
     }
+    render_adapter=info.AdapterLuid;
     load_stage("open");
     char id[384]={0};
     WideCharToMultiByte(CP_UTF8,0,info.Description,-1,id,sizeof id,NULL,NULL);

@@ -154,7 +154,7 @@ static void tests(LPWSTR args,double start){
         fatal("Invalid frame count or fixed interval");
     if(trace)log_line("Fixed trace: %u frames, %.6f seconds of game time",fixed,length);
     int sn=wcsstr(args,L"--sn")!=NULL;
-    log_line("%s kernel, frustum=%d cache=%d sync=0 tear=%d",kernel.name,use_frustum,cache.enabled,allow_tearing);
+    log_line("%s kernel, frustum=%d cache=%d sync=0 tear=%d",kernel.name,use_frustum,cache.ready,allow_tearing);
     for(int i=0;i<N_TESTS;i++){
         if(!listed(scenes?scenes+9:NULL,cases[i]))continue;
         if(!scenes && ((bench&&i>HOME)||(profile&&i!=FREE)))continue;
@@ -198,6 +198,8 @@ static void run(LPWSTR args,double start){
     use_frustum=!wcsstr(args,L"--all");
     cache.enabled=!wcsstr(args,L"--uncached")&&!wcsstr(args,L"--profile");
     cache.skip_underlay=headless && wcsstr(args,L"--no-underlay")!=NULL;
+    const wchar_t *budget=headless?wcsstr(args,L"--cache-mib="):NULL;
+    cache.ceiling=budget?(uint64_t)wcstoul(budget+12,NULL,10)<<20:UINT64_MAX;
     if(headless)diagnostic_rate=wcsstr(args,L"--vrs2")?2:wcsstr(args,L"--vrs1")?1:0;
     if(wcsstr(args,L"--msaa"))coverage=4;
     if(wcsstr(args,L"--native"))samples=1;

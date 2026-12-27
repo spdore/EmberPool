@@ -15,6 +15,7 @@ static Image scene_color,scene_depth;
 static int dirty_resize=0;
 static void resize_targets(void) {
     drain();
+    free_cache();
     RELEASE(scene_color.r);RELEASE(scene_depth.r);
     backbuffers();
     gpu_w=screen_w*samples;gpu_h=screen_h*samples;
