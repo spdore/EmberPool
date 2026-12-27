@@ -189,21 +189,33 @@ export function coverage(width,height,tile=96) {
     if((ac>=0)!==(bc>=0))bound(a+(b-a)*ac/(ac-bc),0,c)
     if((ad>=0)!==(bd>=0))bound(a+(b-a)*ad/(ad-bd),0,d)
   }
-  function footprint(t){
-    const dx=(eye[28]-eye[24])/8,dz=(eye[30]-eye[26])/8
-    const x=eye[24]+t*dx,z=eye[26]+t*dz
-    const r=4.5*(.008+(eye[25]+(t+1)*(eye[29]-eye[25])/8)*.26)
-    const w=eye[20]+.11,l=eye[21]+.11
-    const a=max(-w,min(x,x+dx)-r),b=min(w,max(x,x+dx)+r)
-    const c=max(-l,min(z,z+dz)-r),d=min(l,max(z,z+dz)+r)
-    if(a>b || c>d)return
-    clothRect(a,b,c,d)
+  // The shaft contributes black with a Gaussian alpha. At this cutoff the
+  // greatest possible attenuation is < 0.083 of one binary16 RGB step.
+  // Include the maximum of (.008+.26*h)*sqrt(9.25-8*h) in the interval.
+  function reach(lo,hi){
+    if(8*lo>=9.25)return 0
+    const h=max(lo,min(hi,9.25/12-.008/(3*.26)))
+    return (.008+.26*h)*Math.sqrt(max(0,9.25-8*h))+.00012
   }
   function shade() {
+    const dx=(eye[28]-eye[24])/8,dy=(eye[29]-eye[25])/8,dz=(eye[30]-eye[26])/8
+    const len=Math.sqrt(dx*dx+dz*dz),tight=len>.005/8
+    const nx=tight?abs(dz)/len:1,nz=tight?abs(dx)/len:1
+    const w=eye[20]+.11,l=eye[21]+.11
     let x0=width,y0=height,x1=0,y1=0
     for(let j=0;j<8;j++){
+      const x=eye[24]+j*dx,y=eye[25]+j*dy,z=eye[26]+j*dz
+      const hi=max(y,y+dy)
+      const r=tight?reach(min(y,y+dy),hi):4.5*(.008+hi*.26)
+      if(!r)continue
+      // Only the end caps extend beyond the perpendicular projection.
+      const cap=!tight?0:!j?reach(y,y):j===7?reach(y+dy,y+dy):0
+      const rx=max(r*nx,cap)+.0001,rz=max(r*nz,cap)+.0001
+      const a=max(-w,min(x,x+dx)-rx),b=min(w,max(x,x+dx)+rx)
+      const c=max(-l,min(z,z+dz)-rz),d=min(l,max(z,z+dz)+rz)
+      if(a>b || c>d)continue
       reset()
-      footprint(j)
+      clothRect(a,b,c,d)
       mark()
       x0=min(x0,loX);x1=max(x1,hiX)
       y0=min(y0,loY);y1=max(y1,hiY)

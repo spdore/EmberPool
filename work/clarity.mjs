@@ -8,6 +8,41 @@ import { pageLayout,pageSize } from '../app/engine/pages.mjs'
 import { frameFloats } from '../app/engine/gpu.mjs'
 import { projection, writeCamera } from '../app/engine/camera.mjs'
 
+test('shaft tiles enclose perpendicular contacts and both end caps at every elevation',()=>{
+  const w=5120,h=2880,view=new Float32Array(frameFloats),area=coverage(w,h,64)
+  const {PI,cos,sin,min,max,sqrt}=Math
+  let checked=0
+  for(let j=0;j<256;j++){
+    const a=2*PI*j/127,yaw=.69*sin(j),pitch=.105+1.2*(j%13)/12
+    const dir=[sin(yaw)*cos(pitch),-sin(pitch),-cos(yaw)*cos(pitch)]
+    writeCamera(view,j%5===0?projection([0,2,0],[0,-1,0],[-1,0,0],1,w/h,true):
+      projection(dir.map((x,i)=>-x*(.35+(j%7)*.22)+(i===1?.03:0)),dir,[0,1,0],.39,w/h,false,.12))
+    const lift=1.53*(j%23)/22,dx=cos(a)*1.47*cos(lift),dz=sin(a)*1.47*cos(lift),dy=1.47*sin(lift)
+    view.set([.64,1.27,.028,0,0,.03,0,1,dx,.03+dy,dz,1],20)
+    area.start(view)
+    const [l,b,width,height]=area.shade(),tiles=[]
+    area.regions((...args)=>tiles.push(args))
+    for(let k=0;k<97;k++){
+      const t=k%5===0?0:k%5===1?1:k/97,y=.03+dy*t
+      if(y*8>9.23)continue
+      const r=(.008+.26*y)*sqrt(9.23-y*8)
+      const theta=!t||t===1?k*PI/4:a+(k%2?1:-1)*PI/2
+      const x=t*dx+r*cos(theta),z=t*dz+r*sin(theta)
+      const s=max(0,min(1,(x*dx+z*dz)/(dx*dx+dz*dz))),q=.03+dy*s
+      if(Math.abs(x)>.74||Math.abs(z)>1.37||8*q+((x-dx*s)**2+(z-dz*s)**2)/(.008+.26*q)**2>9.25)continue
+      const space=i=>(x-view[0])*view[i]-view[1]*view[i+1]+(z-view[2])*view[i+2]
+      const f=view[3]?1:space(12)
+      if(f<.012)continue
+      const px=.5*w*(1+view[16]*space(4)/f),py=.5*h*(1+view[11]+view[17]*space(8)/f)
+      if(px<0||py<0||px>=w||py>=h)continue
+      assert(l<=px && b<=py && px<l+width && py<b+height)
+      assert(tiles.some(([x,y,r,t])=>x<=px && y<=py && px<r && py<t))
+      checked++
+    }
+  }
+  assert(checked>6500)
+})
+
 test('chalk depth contains the rotated tip, block and all visible dust throughout the slide',()=>{
   const {min,max,sin,cos}=Math
   const ease=x=>{x=min(1,max(0,x));return x*x*(3-2*x)}
