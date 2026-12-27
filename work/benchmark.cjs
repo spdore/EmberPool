@@ -41,6 +41,12 @@ async function runMatch(mode, action, duration) {
   let when = 0
   let count = 0
   let phases = {}
+  const locked=action==='steady'||action==='low'
+  const supportsLock='lockAim' in s
+  const anchor=s.aim
+  s.lockAim=locked
+  if(locked)Object.assign(s,{anchorYaw:anchor,orbit:0,snap:true})
+  if(action==='low')Object.assign(s,{pitch:.105,zoom:.72})
   if (action === 'map') s.top = true
   if (action === 'bar') Object.assign(s, { pitch: 0.138, zoom: 0.58, orbit: 0.27, snap: true })
   if (action === 'gallery') Object.assign(s, { pitch: 0.205, zoom: 0.74, snap: true })
@@ -60,6 +66,10 @@ async function runMatch(mode, action, duration) {
       if (action === 'gallery') s.orbit = ((now - start - 720) * 2 * Math.PI) / duration
       if (action === 'aim' || action === 'masse')
         rotateAim(0.024 * Math.sin((now - start) * 0.0031) - s.aim)
+      if(locked){
+        rotateAim(anchor+0.024*Math.sin((now-start)*0.0031)-s.aim)
+        if(!supportsLock)s.orbit=anchor-s.aim
+      }
       if (action === 'map') rotateAim(0.13 * Math.sin((now - start) * 0.0021) - s.aim)
       if (action === 'far' || action === 'close') s.orbit = 0.22 * Math.sin((now - start) * 0.002)
       if (now - start > 720 && !when) {
