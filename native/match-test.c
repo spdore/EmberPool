@@ -3,6 +3,44 @@
 #include <stdlib.h>
 #include <assert.h>
 #include <time.h>
+static void check_rails(void){
+    uint32_t rng=72431;
+    for(int mode=0;mode<2;mode++){
+        Match g,ref;
+        init_match(&g,mode?SNOOKER:CLASSIC,select_kernel(0));
+        const Table *t=&g.t;
+        g.shot.first=2;
+        for(int k=0;k<160000;k++){
+            const Segment *q=t->rails+(k%20);
+            double p=(k%19==0)?0.:(k%23==0)?1.:uniform01(&rng);
+            double x=q->x+p*q->vx,z=q->z+p*q->vz;
+            if(k%17==0)x=0.;
+            if(k%13==0)z=0.;
+            if(k%29==0)x=nextafter(copysign(t->w-t->r,x),0.);
+            else x+=.28*(uniform01(&rng)-.5);
+            if(k%31==0)z=copysign(t->l-t->r,z);
+            else z+=.28*(uniform01(&rng)-.5);
+            int bag=fabs(x)>t->w+.045||fabs(z)>t->l+.045;
+            for(int j=0;j<6;j++){
+                const Pocket *h=t->pockets+j;
+                bag|=distance2(h->x-x,h->z-z)<h->r*h->r;
+            }
+            assert(at_bag(t,x,z)==bag);
+            int near_edge=fabs(x)>=t->w-t->gap || fabs(z)>=t->l-t->gap;
+            if(bag){assert(near_edge);continue;}
+            move_ball(&g,0,x,z);
+            g.vx[0]=uniform01(&rng)*12.-6.;
+            g.vz[0]=uniform01(&rng)*12.-6.;
+            g.spin[0]=uniform01(&rng)*8.-4.;
+            g.shot.rails=0;
+            memcpy(&ref,&g,sizeof ref);
+            if(near_edge)edge_contact(&g,0,1.);
+            for(int j=0;j<20;j++)deflect(&ref,0,t->rails+j);
+            assert(!memcmp(&ref,&g,sizeof ref));
+        }
+    }
+    puts("320000 pocket and cushion cases matched the complete rail scan");
+}
 static void check_games(Kernel k,unsigned rounds) {
     int max_shots=0,steps=0,skills[5]={0};
     uint32_t seed=91;
@@ -51,7 +89,8 @@ static void fixture(int m,int id,int case_id){
     Match g;
     init_match(&g,m,select_kernel(2));
     if(case_id){
-        for(unsigned i=3;i<g.count;i++){g.off[i]=1;hidden_slot(&g.pos,i);}
+        assert(g.count<=MAX_BALLS);
+        for(unsigned i=3;i<MAX_BALLS && i<g.count;i++){g.off[i]=1;hidden_slot(&g.pos,i);}
         move_ball(&g,0,0,.5);move_ball(&g,1,0,0);move_ball(&g,2,.12,0);
         g.opening=0;
     }
@@ -70,6 +109,7 @@ int main(int argc,char **argv){
         return 0;
     }
     unsigned rounds=argc>1?atoi(argv[1]):3;
+    check_rails();
     for(int i=1;i<=2;i++)check_games(select_kernel(i),rounds);
     return 0;
 }

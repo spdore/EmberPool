@@ -1,5 +1,8 @@
 // Shared harness for comparing the checked-out game with an older revision.
 // No screen or audio. Keep draw choices, skills and the RNG sequence observable.
+#ifdef NDEBUG
+#error Match validation requires assertions
+#endif
 #include "aim.h"
 #include <assert.h>
 #include <stdio.h>

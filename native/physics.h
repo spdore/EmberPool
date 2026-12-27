@@ -225,15 +225,37 @@ static void attract(Match *g){
 }
 
 static int at_bag(const Table *t,double x,double z){
-    if(fabs(x)>t->w+.045||fabs(z)>t->l+.045)return 1;
-    for(int k=0;k<6;k++){
-        const Pocket *p=t->pockets+k;
-        if(distance2(p->x-x,p->z-z)<p->r*p->r)return 1;
-    }
-    return 0;
+    x=fabs(x);z=fabs(z);
+    if(x>t->w+.045||z>t->l+.045)return 1;
+    // Reflect into the positive quarter. No other pocket in either set
+    // can be closer than its representative in the same quarter.
+    const Pocket *side=t->pockets+3,*corner=t->pockets+5;
+    return distance2(side->x-x,z)<side->r*side->r ||
+           distance2(corner->x-x,corner->z-z)<corner->r*corner->r;
+}
+static inline void deflect(Match *g,unsigned i,const Segment *q){
+    double *x=g->pos.x+i,*z=g->pos.z+i,r=g->t.r;
+    Shot *s=&g->shot;
+    double t=limit(((*x-q->x)*q->vx+(*z-q->z)*q->vz)/q->d2,0.,1.);
+    double nx=*x-q->x-t*q->vx,nz=*z-q->z-t*q->vz,d=distance2(nx,nz);
+    if(d>=r*r)return;
+    d=d?sqrt(d):1.e-8;
+    nx/=d;nz/=d;
+    *x+=nx*(r-d);*z+=nz*(r-d);
+    double vn=g->vx[i]*nx+g->vz[i]*nz;
+    if(vn>=0.)return;
+    double f=limit((g->spin[i]+g->vz[i]*nx-g->vx[i]*nz)*.22,vn*.25,-vn*.25);
+    g->vx[i]-=1.78*vn*nx-f*nz;
+    g->vz[i]-=1.78*vn*nz+f*nx;
+    g->spin[i]-=2.5*f;
+    g->rx[i]-=.48*vn*nx;
+    g->rz[i]-=.48*vn*nz;
+    if(s->first)s->rails|=1u<<i;
+    event(g,CUSHION,-vn,*x);
 }
 static void edge_contact(Match *g,unsigned i,double v) {
-    double *x=g->pos.x+i,*z=g->pos.z+i,r=g->t.r;
+    const Table *t=&g->t;
+    double *x=g->pos.x+i,*z=g->pos.z+i;
     Shot *s=&g->shot;
     if(at_bag(&g->t,*x,*z)){
         g->off[i]=1;
@@ -243,24 +265,22 @@ static void edge_contact(Match *g,unsigned i,double v) {
         hidden_slot(&g->pos,i);
         return;
     }
-    for(int k=0;k<20;k++){
-        const Segment *q=g->t.rails+k;
-        double t=limit(((*x-q->x)*q->vx+(*z-q->z)*q->vz)/q->d2,0.,1.);
-        double nx=*x-q->x-t*q->vx,nz=*z-q->z-t*q->vz,d=distance2(nx,nz);
-        if(d>=r*r)continue;
-        d=d?sqrt(d):1.e-8;
-        nx/=d;nz/=d;
-        *x+=nx*(r-d);*z+=nz*(r-d);
-        double vn=g->vx[i]*nx+g->vz[i]*nz;
-        if(vn>=0.)continue;
-        double f=limit((g->spin[i]+g->vz[i]*nx-g->vx[i]*nz)*.22,vn*.25,-vn*.25);
-        g->vx[i]-=1.78*vn*nx-f*nz;
-        g->vz[i]-=1.78*vn*nz+f*nx;
-        g->spin[i]-=2.5*f;
-        g->rx[i]-=.48*vn*nx;
-        g->rz[i]-=.48*vn*nz;
-        if(s->first)s->rails|=1u<<i;
-        event(g,CUSHION,-vn,*x);
+    // Four ordered sets of five rails. Reject by a supporting line
+    // before the segment projection. Read the centre again after each
+    // deflection, including a ball touching two jaws or the middle seam.
+    const double r=t->r+1.e-12,side=t->w-r,end=t->l-r;
+    if(fabs(*x)<side && fabs(*z)<end)return;
+    for(int k=0;k<4;k++){
+        const Segment *q=t->rails+5*k;
+        double a=k<2?-1.:1.,b=(k&1)?1.:-1.;
+        if(a*(*x)<-r || b*(*z)<-r)continue;
+        if(a*(*x)>=side)deflect(g,i,q);
+        if(b*(*z)>=end)deflect(g,i,q+1);
+        if(a*(*x)>=side){
+            if(b*(*z)<=t->side+r)deflect(g,i,q+2);
+            if(b*(*z)>=end-t->gap)deflect(g,i,q+3);
+        }
+        if(b*(*z)>=end && a*(*x)>=side-t->gap)deflect(g,i,q+4);
     }
 }
 static void contacts(Match *g,unsigned active) {
@@ -334,7 +354,7 @@ static int tick(Match *g,int preview){
         n++;
         g->pos.x[i]+=g->vx[i]*DT;
         g->pos.z[i]+=g->vz[i]*DT;
-        if(fabs(g->pos.x[i])>=g->t.w-.13 || fabs(g->pos.z[i])>=g->t.l-.13)
+        if(fabs(g->pos.x[i])>=g->t.w-g->t.gap || fabs(g->pos.z[i])>=g->t.l-g->t.gap)
             edge_contact(g,i,v);
     }
     double d2=4*g->t.r*g->t.r;
