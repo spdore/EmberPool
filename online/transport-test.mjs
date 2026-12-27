@@ -8,6 +8,7 @@ import { brotliDecompressSync,gunzipSync } from 'node:zlib'
 import { setTimeout as delay } from 'node:timers/promises'
 import { once } from 'node:events'
 import { join } from 'node:path'
+import { tabIcons } from './transport.mjs'
 const root=import.meta.dirname,dist=join(root,'dist')
 const host='127.0.0.1',port=18894
 const child=spawn(process.execPath,['server.cjs'],{cwd:dist,env:{...process.env,PORT:port,HOST:host},windowsHide:true})
@@ -27,9 +28,9 @@ try{
     try{await query('','identity');break}
     catch(err){if(i===99)throw err;await delay(40)}
   }
-  const initial=['index.html','style.css','bundle.js','picture.js','light.bin','crest.bin','assets/pool.ico']
+  const initial=['index.html','style.css','bundle.js','picture.js','light.bin','crest.bin']
   const result={initial:0,withSound:0,sizes:{}}
-  for(const file of [...initial,'opponent.js','impacts.bin','assets/indirect.png','assets/crest.png']){
+  for(const file of [...initial,'opponent.js','impacts.bin','assets/indirect.png','assets/crest.png','assets/pool.ico']){
     const source=readFileSync(join(dist,'public',file))
     const coded=/\.(js|css|html|bin|ico)$/.test(file)
     const plain=await query(file,'identity')
@@ -52,11 +53,26 @@ try{
     result.sizes[file]=sizes
     if(initial.includes(file))result.initial+=sizes.br
   }
-  result.withSound=result.initial+result.sizes['impacts.bin'].br
+  const html=readFileSync(join(dist,'public/index.html'),'utf8')
+  const icons=tabIcons(readFileSync(join(root,'../app/assets/pool.ico')))
+  result.icons={}
+  for(const {size,bytes} of icons){
+    const file='assets/pool-'+size+'.png'
+    assert(html.includes('sizes="'+size+'" href="/'+file+'?v='))
+    const png=await query(file,'br')
+    assert.equal(png.headers['content-type'],'image/png')
+    assert(png.body.equals(bytes))
+    result.icons[size]=bytes.length
+  }
+  assert(!html.includes('/assets/pool.ico'))
+  // The desktop Chrome trace requested the 32px member of the icon set.
+  result.withIcon=result.initial+result.icons['32x32']
+  result.withLargestIcon=result.initial+Math.max(...Object.values(result.icons))
+  result.withSound=result.withIcon+result.sizes['impacts.bin'].br
   assert.equal((await query('bundle.js.br','br')).status,404)
-  assert.ok(result.initial<900_000)
+  assert.ok(result.withLargestIcon<820_000)
   console.table(result.sizes)
-  console.log('Cold menu payload',result.initial,'bytes, with PCM effects',result.withSound)
+  console.log('Cold menu payload',result.initial,'bytes, with 32px icon',result.withIcon,'with icon and PCM effects',result.withSound)
   mkdirSync(join(root,'../work/reports'),{recursive:true})
   writeFileSync(join(root,'../work/reports/transport.json'),JSON.stringify(result,null,2))
 }finally{

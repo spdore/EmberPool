@@ -4,6 +4,26 @@ import { brotliCompressSync,constants,gzipSync } from 'node:zlib'
 import { differences } from '../work/native-pack.mjs'
 import { readImpacts } from '../app/impact-bank.mjs'
 
+// The desktop ICO already contains the seven original PNGs. Expose the
+// individual sizes so a tab need not request every resolution in the file.
+export function tabIcons(ico){
+  assert(ico.length>=6 && ico.readUInt32LE(0)===65536)
+  const count=ico.readUInt16LE(4)
+  assert(count && ico.length>=6+16*count)
+  const icons=[]
+  for(let i=0;i<count;i++){
+    const k=6+16*i,w=ico[k]||256,h=ico[k+1]||256
+    const size=ico.readUInt32LE(k+8),at=ico.readUInt32LE(k+12)
+    assert(size>=24 && at>=6+16*count && at+size<=ico.length)
+    const bytes=ico.subarray(at,at+size)
+    assert.equal(bytes.toString('hex',0,8),'89504e470d0a1a0a')
+    assert.equal(bytes.readUInt32BE(16),w)
+    assert.equal(bytes.readUInt32BE(20),h)
+    icons.push({size:w+'x'+h,bytes})
+  }
+  return icons
+}
+
 export function storeImpacts(source,dest){
   const clips=Object.entries(JSON.parse(readFileSync(source,'utf8')))
   const header=Buffer.alloc(8)

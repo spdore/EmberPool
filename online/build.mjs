@@ -1,5 +1,5 @@
 import { vectorSkin } from './skin.mjs'
-import { precompress, storeImpacts } from './transport.mjs'
+import { precompress, storeImpacts, tabIcons } from './transport.mjs'
 import { packedImage } from '../work/archived-png.mjs'
 import { textureFile } from '../work/raster-cache.mjs'
 import { build } from 'esbuild'
@@ -24,6 +24,11 @@ const manifest = Object.fromEntries(
   }),
 )
 const extras=[]
+const icons=tabIcons(readFileSync('../app/assets/pool.ico')).reverse().map(({size,bytes})=>{
+  const file='/assets/pool-'+size+'.png'
+  writeFileSync('dist/public'+file,bytes)
+  return '<link rel="icon" type="image/png" sizes="'+size+'" href="'+file+'?v='+version('dist/public'+file)+'">'
+}).join('')
 let preload='',crest='url(assets/crest.png?v='+manifest['crest.png'].version+')'
 for(const [name,out] of [['indirect.png','light.bin'],['crest.png','crest.bin']]){
   const file=manifest[name]
@@ -92,7 +97,7 @@ writeFileSync(
     <progress aria-label="球房资源加载进度" max="1"></progress><small>正在检查资源…</small>
     </section></div>`,
     )
-    .replace('<title>', preload+'<link rel="icon" href="/assets/pool.ico"><title>'),
+    .replace('<title>', preload+icons+'<title>'),
 )
 const html = 'dist/public/index.html'
 writeFileSync(
