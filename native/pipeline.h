@@ -7,7 +7,8 @@ enum Blend {OPAQUE,ALPHA,ADD,LIGHTLESS};
 enum Pass {
     MIP_LDR,MIP_GAMMA,MIP_R,MIP_HDR,SURFACES,RESOLVE,TILE_RESOLVE,TEMPORAL,RESTORE,RESTORE_COLOR,
     FLOOR,DEPTH_ONLY,LOUNGE,GLASS,BOTTLE,ART,FIXTURE,FRAME,BED,RAILS,SHAFT,CUE,
-    BALL,CONTACT,STAMP,GLOW,PATH,TOP_PATH,PULSE,RUB,DUST,OVERLAY,PASS_COUNT
+    BALL,CONTACT,STAMP,GLOW,PATH,TOP_PATH,PULSE,RUB,DUST,OVERLAY,
+    WALL_PLAIN,WALL_WOOD,WALL_LAMP,PASS_COUNT
 };
 static ID3D12PipelineState *pipe[PASS_COUNT];
 #include "counters.h"
@@ -80,6 +81,11 @@ static void pipelines_init(void) {
     make_pipe(FLOOR,"vs_inst","ps_floor",INSTANCED,1,Z_FRONT,OPAQUE,HDR);
     make_pipe(DEPTH_ONLY,"vs_depth",NULL,INSTANCED,1,Z_FRONT,LIGHTLESS,HDR);
     make_pipe(LOUNGE,"vs_inst","ps_lounge",INSTANCED,1,Z_MATCH,OPAQUE,HDR);
+    if(!no_pre){
+        make_pipe(WALL_PLAIN,"vs_inst","ps_plain",INSTANCED,1,Z_MATCH,OPAQUE,HDR);
+        make_pipe(WALL_WOOD,"vs_inst","ps_wood",INSTANCED,1,Z_MATCH,OPAQUE,HDR);
+        make_pipe(WALL_LAMP,"vs_inst","ps_lamp",INSTANCED,1,Z_MATCH,OPAQUE,HDR);
+    }
     make_pipe(GLASS,"vs_inst","ps_glass",INSTANCED,1,Z_READ,ALPHA,HDR);
     make_pipe(BOTTLE,"vs_bottle","ps_bottle",INSTANCED,1,Z_FRONT,OPAQUE,HDR);
     make_pipe(ART,"vs_fixed","ps_art",MESH,1,Z_READ,ALPHA,HDR);
@@ -91,8 +97,8 @@ static void pipelines_init(void) {
     make_pipe(CUE,"vs_cue","ps_cue",MESH,1,Z_READ,ALPHA,HDR);
     make_pipe(BALL,"vs_ball","ps_ball",EMPTY,0,Z_FRONT,OPAQUE,HDR);
     make_pipe(CONTACT,"vs_contact","ps_contact",EMPTY,0,Z_READ,ALPHA,HDR);
-    make_pipe(STAMP,"vs_stamp","ps_stamp",STAMPS,0,Z_READ,ALPHA,HDR);
-    make_pipe(GLOW,"vs_glow","ps_glow",STAMPS,0,Z_READ,ADD,HDR);
+    make_pipe(STAMP,"vs_stamp",temporal?"ps_stamp":"ps_stamp_disc",STAMPS,0,Z_READ,ALPHA,HDR);
+    make_pipe(GLOW,"vs_glow",temporal?"ps_glow":"ps_glow_disc",STAMPS,0,Z_READ,ADD,HDR);
     make_pipe(PATH,"vs_path","ps_path",STAMPS,0,Z_READ,ALPHA,HDR);
     make_pipe(TOP_PATH,"vs_path","ps_path",STAMPS,0,Z_NONE,ALPHA,HDR);
     make_pipe(PULSE,"vs_pulse","ps_pulse",EMPTY,0,Z_READ,ADD,HDR);

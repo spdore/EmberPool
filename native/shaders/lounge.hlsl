@@ -80,14 +80,26 @@ Glow vs_glow(Stamp s,uint id:SV_VertexID){
     o.pos=clipSpace(p);
     return o;
 }
-float4 ps_glow(Glow o):SV_Target {
+float4 glowColor(Glow o) {
     float r=length(o.zone),q=max(0.,1.-r);
     return float4(o.ink.rgb,o.ink.w*sq(q)*(.105+.895/(1.+r*10.)));
 }
-float4 ps_stamp(Glow o):SV_Target {
+float4 stampColor(Glow o) {
     float r=dot(o.zone,o.zone);
     float a=(1.-smoothstep(.035,.61,r))*.75+.2*(1.-smoothstep(.0,1.,r));
     return float4(.005,.002,0.,a*o.ink.y);
+}
+// On a normal frame the transparent corners contribute exactly zero RGB.
+// The optional temporal diagnostic also needs the original alpha channel.
+float4 ps_glow(Glow o):SV_Target {return glowColor(o);}
+float4 ps_stamp(Glow o):SV_Target {return stampColor(o);}
+[earlydepthstencil] float4 ps_glow_disc(Glow o):SV_Target {
+    clip(1.-dot(o.zone,o.zone));
+    return glowColor(o);
+}
+[earlydepthstencil] float4 ps_stamp_disc(Glow o):SV_Target {
+    clip(1.-dot(o.zone,o.zone));
+    return stampColor(o);
 }
 Glow vs_path(Stamp s,uint id:SV_VertexID) {
     Glow o;

@@ -117,8 +117,7 @@ float4 ps_shaft(Surface s):SV_Target{
     return float4(0.,0.,0.,.42*exp(-centre.y*8.-dot(d,d)));
 }
 
-float4 finishSurface(Surface s,bool lounge,bool woodFloor,bool glass,bool cue) {
-    uint kind=s.params.x;
+float4 finishSurface(Surface s,bool lounge,bool woodFloor,bool glass,bool cue,uint kind) {
     float opacity=1.;
     float3 wp=s.wp;
     if(cue){
@@ -146,7 +145,9 @@ float4 finishSurface(Surface s,bool lounge,bool woodFloor,bool glass,bool cue) {
     float3 detail=.5;
     float gain=0.;
     float2 gx=ddx(uv),gy=ddy(uv);
-    [branch] if(woodFloor || kind==1 || kind==4){
+    // Keep the wood sample behind the material gate even in the dedicated
+    // path. This preserves the rounding of the original relief normal.
+    [branch] if(woodFloor || (kind==1 && s.params.x==1) || kind==4){
         float4 wood=timber.SampleGrad(aniso,uv,gx*.801,gy*.801);
         detail=wood.rgb;
         color*=pow(max(0.,wood.a/.68),1.43);
@@ -194,11 +195,14 @@ float4 finishSurface(Surface s,bool lounge,bool woodFloor,bool glass,bool cue) {
     }
     return float4(rgb,opacity);
 }
-float4 ps_frame(Surface s):SV_Target{return finishSurface(s,false,false,false,false);}
-float4 ps_lounge(Surface s):SV_Target{return finishSurface(s,true,false,false,false);}
-float4 ps_floor(Surface s):SV_Target{return finishSurface(s,false,true,false,false);}
-float4 ps_glass(Surface s):SV_Target{return finishSurface(s,false,false,true,false);}
-float4 ps_cue(Surface s):SV_Target{return finishSurface(s,false,false,false,true);}
+float4 ps_frame(Surface s):SV_Target{return finishSurface(s,false,false,false,false,s.params.x);}
+float4 ps_lounge(Surface s):SV_Target{return finishSurface(s,true,false,false,false,s.params.x);}
+float4 ps_plain(Surface s):SV_Target{return finishSurface(s,true,false,false,false,0);}
+float4 ps_wood(Surface s):SV_Target{return finishSurface(s,true,false,false,false,1);}
+float4 ps_lamp(Surface s):SV_Target{return finishSurface(s,true,false,false,false,7);}
+float4 ps_floor(Surface s):SV_Target{return finishSurface(s,false,true,false,false,4);}
+float4 ps_glass(Surface s):SV_Target{return finishSurface(s,false,false,true,false,0);}
+float4 ps_cue(Surface s):SV_Target{return finishSurface(s,false,false,false,true,s.params.x);}
 float4 ps_art(Surface s):SV_Target{
     uint k=s.params.x-8;
     float2 p=float2(s.st.x,1.-s.st.y),uv;

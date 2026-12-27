@@ -6,6 +6,7 @@ typedef struct {
     const uint8_t *items;
     const Bounds8 *bounds;
     int count,all,active;
+    uint16_t first,end;
 } Mesh;
 typedef struct {Mesh bed,rails,frame,signs,shades;} TableMesh;
 static struct {
@@ -14,6 +15,10 @@ static struct {
 } geometry;
 static TableMesh *deck;
 static _Alignas(64) Bounds8 bounds_pool[320];
+// There cannot be more material runs than compacted instances.
+typedef struct {uint16_t end,pass;} SurfaceRun;
+static SurfaceRun runs[8*COUNT(bounds_pool)];
+static unsigned run_count;
 static size_t pool_cursor,static_len;
 static const size_t static_size=4u<<20;
 static uint8_t *static_writer;
@@ -99,7 +104,27 @@ static void geometry_init(void) {
       pool_cursor*sizeof(Bounds8),geometry.bottles.all,geometry.bottles.count/3);
 }
 static int use_frustum=1;
-static void visible(Mesh *m) {
+// A depth tie is resolved by draw order. Never sort by material. Route
+// contiguous runs to a smaller shader and merge short or mixed runs into
+// the general path. All passes use the same compacted instance buffer.
+static void split_surfaces(Mesh *m,const uint8_t *kinds){
+    m->first=run_count;
+    for(int i=0;i<m->active;){
+        int k=kinds[i],end=i+1;
+        while(end<m->active && kinds[end]==k)end++;
+        enum Pass pass=LOUNGE;
+        if(end-i>=2 || m->active==1){
+            if(k==0)pass=WALL_PLAIN;
+            if(k==1)pass=WALL_WOOD;
+            if(k==7)pass=WALL_LAMP;
+        }
+        if(run_count>m->first && runs[run_count-1].pass==pass)runs[run_count-1].end=end;
+        else runs[run_count++]=(SurfaceRun){end,pass};
+        i=end;
+    }
+    m->end=run_count;
+}
+static void visible(Mesh *m,uint8_t *kinds) {
     if(!m->items)return;
     uint8_t mask[128];
     if(use_frustum)kernel.cull(m->bounds,planes,mask,(m->all+7)/8);
@@ -114,12 +139,14 @@ static void visible(Mesh *m) {
         if(i+8>m->all)live&=(1u<<(m->all-i))-1;
         while(live){
             int j=i+__builtin_ctz(live);
+            if(kinds)kinds[n]=m->items[40*j+36];
             memcpy(dst+n*40,m->items+40*j,40);
             live&=live-1;
             n++;
         }
     }
     m->active=n;
+    if(kinds)split_surfaces(m,kinds);
     m->vb[1]=(D3D12_VERTEX_BUFFER_VIEW){page->address+offset,40*n,40};
     page->cursor=offset+n*40;
     uploaded_bytes+=n*40;
@@ -132,24 +159,41 @@ static void draw(enum Pass id,const Mesh *m) {
     CMD(DrawIndexedInstanced,m->count,m->active,0,0,0);
     calls++;triangles+=(m->count/3)*m->active;visible_count+=m->active;
 }
+static void draw_surfaces(const Mesh *m){
+    if(!m->active)return;
+    CMD(IASetVertexBuffers,0,2,m->vb);
+    CMD(IASetIndexBuffer,&m->ib);
+    unsigned first=0;
+    for(unsigned j=m->first;j<m->end;j++){
+        const SurfaceRun r=runs[j];
+        set_pass((enum Pass)r.pass,0);
+        CMD(DrawIndexedInstanced,m->count,r.end-first,0,0,first);
+        first=r.end;
+    }
+    calls+=m->end-m->first;triangles+=(m->count/3)*m->active;visible_count+=m->active;
+}
 static void stamps(enum Pass id,const Mesh *g) {
     CMD(IASetVertexBuffers,0,1,g->vb);quads(id,g->active);
 }
 static void lounge(int capture){
     if(capture)draw(FIXTURE,&geometry.overhead);
+    uint8_t kinds[1024];
+    int split=!capture&&!no_pre;
+    run_count=0;
     for(int i=0;i<SHELL_COUNT;i++){
-        visible(geometry.shell+i);
+        visible(geometry.shell+i,split?kinds:NULL);
         if(!no_pre)draw(DEPTH_ONLY,geometry.shell+i);
     }
     profile_stamp();
-    visible(&geometry.boards);
+    visible(&geometry.boards,NULL);
     draw(FLOOR,&geometry.boards);
     profile_stamp();
-    visible(&geometry.bottles);
+    visible(&geometry.bottles,NULL);
     draw(BOTTLE,&geometry.bottles);
     profile_stamp();
     for(int i=0;i<SHELL_COUNT;i++){
-        draw(LOUNGE,geometry.shell+i);
+        if(split)draw_surfaces(geometry.shell+i);
+        else draw(LOUNGE,geometry.shell+i);
         if(detailed)profile_stamp();
     }
     profile_stamp();
@@ -157,7 +201,7 @@ static void lounge(int capture){
     if(!capture)draw(ART,&deck->signs);
     if(detailed)profile_stamp();
     for(int i=0;i<GLASS_COUNT;i++){
-        visible(geometry.glass+i);
+        visible(geometry.glass+i,NULL);
         draw(GLASS,geometry.glass+i);
         if(detailed)profile_stamp();
     }
