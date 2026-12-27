@@ -39,16 +39,24 @@ void main(){
   pixel=vec4(film(max(c,0.))+(noise-.5)/255.,1.);
 }`
 
-export function createFrame(gl,viewport) {
-  const canvas=gl.canvas
+export function queueFrame(gl) {
   const limit=Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE),gl.getParameter(gl.MAX_RENDERBUFFER_SIZE),
     ...gl.getParameter(gl.MAX_VIEWPORT_DIMS))
   const floating=!!(gl.getExtension('EXT_color_buffer_float')||gl.getExtension('EXT_color_buffer_half_float'))
-  const pass=link(gl,program(gl,'HDR',fullScreen,resolve),{source:0})
-  const partial=link(gl,program(gl,'HDR tiles',tileVertex,resolve),{source:0})
+  return {limit,floating,
+    pass:program(gl,'HDR',fullScreen,resolve),
+    partial:program(gl,'HDR tiles',tileVertex,resolve),
+    restore:program(gl,'Restore scene',tileVertex,restoreTile),
+    color:program(gl,'Restore colour',tileVertex,restoreColor)}
+}
+export function createFrame(gl,viewport,queued) {
+  const canvas=gl.canvas
+  const {limit,floating}=queued
+  const pass=link(gl,queued.pass,{source:0})
+  const partial=link(gl,queued.partial,{source:0})
   const fbo=gl.createFramebuffer()
-  const restore=link(gl,program(gl,'Restore scene',tileVertex,restoreTile),{cleanColor:14,cleanDepth:15})
-  const colorPass=link(gl,program(gl,'Restore colour',tileVertex,restoreColor),{cleanColor:14})
+  const restore=link(gl,queued.restore,{cleanColor:14,cleanDepth:15})
+  const colorPass=link(gl,queued.color,{cleanColor:14})
   const base=background(gl,restore,colorPass)
   let target, depth, depthFormat, scale, ratio, hdr, width, height, w, h
   const fences=[null,null]

@@ -1,13 +1,17 @@
 // The web build preloads the smaller light map and the browser transfers
 // ownership of the input and output buffers. The desktop PNG path needs
 // neither fetch nor a worker.
-async function unpackImage(stream,css=false){
+async function unpackImage(stream,css=false,started){
   const worker=new Worker(stream.worker)
   let timer
   const abort=new AbortController()
   try{
     return await new Promise((resolve,reject)=>{
-      worker.onmessage=({data})=>data?resolve(data):reject(Error('Unpack'))
+      worker.onmessage=({data})=>{
+        if(data===true)started?.()
+        else if(data)resolve(data)
+        else reject(Error('Unpack'))
+      }
       worker.onerror=e=>{e.preventDefault();reject(Error('Worker'))}
       worker.onmessageerror=reject
       fetch(stream.url,{signal:abort.signal}).then(r=>{
@@ -32,7 +36,7 @@ async function prepareCrest(file){
   await image.decode()
   document.documentElement.style.setProperty('--crest','url("'+url+'")')
 }
-export async function lightBake() {
+export async function lightBake(started) {
   const status=document.querySelector('#loadStatus')
   const name='indirect.png'
   const file=typeof ASSET_MANIFEST==='undefined'?null:ASSET_MANIFEST[name]
@@ -53,12 +57,13 @@ export async function lightBake() {
   update(.1,'读取球房光照')
   if(file?.stream){
     try {
-      const {width,height,data}=await unpackImage(file.stream)
+      const {width,height,data}=await unpackImage(file.stream,false,started)
       image=new ImageData(data,width,height)
     }
     catch { /* A blocked worker or an old static host can use the PNG. */ }
   }
   if(!image){
+    started?.()
     image=new Image()
     image.src=url.href
     try {

@@ -1,6 +1,6 @@
 import {chalkAction} from './chalk.mjs'
 import {lightBake} from './loading.mjs'
-import { createFrame } from './clarity.mjs'
+import { createFrame,queueFrame } from './clarity.mjs'
 import { program,link,geometry,pipe,sprites } from './engine/gpu.mjs'
 import { shaderPairs } from './engine/shaders.mjs'
 import { effect } from './engine/effects.mjs'
@@ -10,7 +10,7 @@ import { buildTable } from './engine/table.mjs'
 import { buildRoom } from './engine/room.mjs'
 import { frustum } from './engine/bounds.mjs'
 import { pathBuffer } from './engine/paths.mjs'
-import { loadSurfaces,units } from './engine/surfaces.mjs'
+import { loadSurfaces,queueSurfaces,units } from './engine/surfaces.mjs'
 import { projection,rig,writeCamera,pick,onTable,project } from './engine/camera.mjs'
 
 const canvas=document.createElement('canvas')
@@ -81,7 +81,9 @@ function roomPass(capture=false) {
   stamp('halo',room.halos)
 }
 
-function captureLight(){
+// Validate both framebuffer formats before submitting the material passes.
+// A synchronous framebuffer query after those draws would drain the GPU.
+function reflectionTarget(){
   const size=1024
   const cube=gl.createTexture(), fbo=gl.createFramebuffer(), depth=gl.createRenderbuffer()
   const target=gl.TEXTURE_CUBE_MAP
@@ -95,14 +97,21 @@ function captureLight(){
   gl.bindRenderbuffer(gl.RENDERBUFFER,depth)
   gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT24,size,size)
   gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,depth)
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_CUBE_MAP_POSITIVE_X,cube,0)
+  if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('无法创建球房反射贴图')
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null)
+  return {size,cube,fbo,depth,target}
+}
+function captureLight({size,cube,fbo,depth,target}){
+  gl.activeTexture(gl.TEXTURE0+units.studio)
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbo)
   gl.viewport(0,0,size,size)
   gpu.data[35]=1
   const directions=[[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]
   for(const [i,front] of directions.entries()) {
     const up=front[1]?[0,0,front[1]]:[0,-1,0]
     writeCamera(gpu.data,projection([0,.065,0],front,up,1,1))
-    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_CUBE_MAP_POSITIVE_X+i,cube,0)
-    if(!i && gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE)throw Error('无法创建球房反射贴图')
+    if(i)gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_CUBE_MAP_POSITIVE_X+i,cube,0)
     gl.clearColor(.007,.004,.002,1)
     gl.enable(gl.DEPTH_TEST)
     gl.depthMask(true)
@@ -124,25 +133,41 @@ function captureLight(){
 }
 
 async function prepare() {
-  const bake=lightBake()
+  // Give an already preloaded map a chance to start decoding before the
+  // first driver query. Don't serialize GPU startup behind a slow network.
+  let notify,timer
+  const started=new Promise(resolve=>notify=resolve)
+  const bake=lightBake(notify)
+  try {
+    await Promise.race([started,bake,new Promise(resolve=>timer=setTimeout(resolve,32))])
+  }finally{clearTimeout(timer)}
   const pending=compile()
+  gl.flush()
+  const queued=queueFrame(gl)
+  const surfaces=queueSurfaces(gl)
+  gl.flush()
   gpu=pipe(gl)
-  frame=createFrame(gl,viewport)
-  frame.resize()
   room=uploadRoom()
   paths=pathBuffer(gl)
-  rubTip=chalkAction(gl,gpu)
   cue=geometry(gl,buildCue(),1,'solid')
-  const {image,update,crestReady}=await bake
-  tex=loadSurfaces(gl,image)
+  frame=createFrame(gl,viewport,queued)
+  frame.resize()
+  const probe=reflectionTarget()
+  rubTip=chalkAction(gl,gpu)
   programs={}
   for(const [name,p] of Object.entries(pending))programs[name]=link(gl,p,units)
   shotTransform=gl.getUniformLocation(programs.cue,'transform')
   fx=gl.getUniformLocation(programs.skill,'fx')
+  const light=loadSurfaces(gl,surfaces)
+  gl.flush()
+  const {image,update,crestReady}=await bake
+  tex=light(image)
   update(.88,'生成反射和球面')
-  captureLight()
+  captureLight(probe)
   if(game)deck=uploadTable(game.t)
   if(crestReady)await crestReady
+  // The window may have changed size while a remote map was in flight.
+  frame.resize()
   update(1,'球房就绪')
   ready=true
 }

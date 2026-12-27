@@ -3,13 +3,9 @@ import { filterTexture } from '../clarity.mjs'
 import { artwork, numbers, labels, scratches } from './paint.mjs'
 
 export const units={timber:1,fibre:2,weave:3,leather:4,resin:5,studio:6,baked:7,labels:8,artwork:9,digits:10}
-export const buildSource=`
+const noiseSource=`
 in vec2 st;
-uniform sampler2D noiseField,scars;
-uniform int layer;
-layout(location=0)out vec4 material;
-layout(location=1)out float plasterPlane;
-layout(location=2)out float ashPlane;
+uniform sampler2D noiseField;
 const float pi=3.14159265;
 vec4 noiseAt(vec2 p,vec2 f) {
   vec2 uv=p*f;
@@ -17,23 +13,11 @@ vec4 noiseAt(vec2 p,vec2 f) {
   vec2 t=part*part*(3.-2.*part);
   return (textureLod(noiseField,(floor(uv)+t+.5)/1024.,0.)-.5)*3.38;
 }
-vec2 walnut(vec2 p) {
-  float knot=noiseAt(p,vec2(5.,8.)).r*21.+noiseAt(p,vec2(12.,36.)).g*4.+noiseAt(p,vec2(40.,56.)).b*1.7;
-  float line=noiseAt(p,vec2(22.,500.)).r+.6*noiseAt(p,vec2(60.,1450.)).a;
-  float pores=max(0.,noiseAt(p,vec2(320.,1600.)).b-1.12);
-  float vessel=max(0.,cos((p.y*2048.+knot)*pi/9.)+line*.23-.64);
-  float scratches=textureLod(scars,p,0.).r;
-  float grain=line*.16-pores*.5-vessel*.76-scratches*.93+noiseAt(p,vec2(960.,1780.)).g*.045;
-  float rough=.39+.13*vessel+.09*pores+.12*scratches+.045*noiseAt(p,vec2(19.,29.)).g+.035*line;
-  return vec2(grain,rough);
-}
-float oak(vec2 p){
-  float bends=noiseAt(p,vec2(4.,10.)).g*15.+noiseAt(p,vec2(9.,45.)).b*4.+noiseAt(p,vec2(26.,113.)).r*1.8;
-  float groove=sin((p.y*2048.+bends)*2.*pi/37.);
-  float wood=147.+14.*noiseAt(p,vec2(7.,24.)).a+13.*noiseAt(p,vec2(8.,100.)).g
-    +13.*noiseAt(p,vec2(17.,440.)).r+10.*noiseAt(p,vec2(60.,1200.)).a+noiseAt(p,vec2(740.,2048.)).g*5.;
-  return (wood-24.*exp(-16.*(groove+.3)*(groove+.3))+11.*groove)/255.;
-}
+`
+const grainSource=noiseSource+`
+layout(location=0)out float linenPlane;
+layout(location=1)out float plasterPlane;
+layout(location=2)out float ashPlane;
 vec3 textiles(vec2 p){
   vec2 q=p*2048.;
   vec4 high=noiseAt(p,vec2(2048.));
@@ -50,6 +34,34 @@ vec3 textiles(vec2 p){
   float sweep=cos((q.y+11.*noiseAt(p,vec2(3.,9.)).b)*pi/53.)+.4*noiseAt(p,vec2(12.,48.)).g;
   ash=195.+12.*ash-22.*max(0.,sweep-.73)-24.*max(0.,noiseAt(p,vec2(320.,1600.)).b-1.28)+6.*noiseAt(p,vec2(305.,756.)).r;
   return vec3(linen,plaster,ash)/255.;
+}
+void main(){
+  vec3 grain=textiles(st);
+  linenPlane=grain.r;
+  plasterPlane=grain.g;
+  ashPlane=grain.b;
+}`
+
+export const buildSource=noiseSource+`
+uniform sampler2D scars;
+uniform int layer;
+out vec4 material;
+vec2 walnut(vec2 p) {
+  float knot=noiseAt(p,vec2(5.,8.)).r*21.+noiseAt(p,vec2(12.,36.)).g*4.+noiseAt(p,vec2(40.,56.)).b*1.7;
+  float line=noiseAt(p,vec2(22.,500.)).r+.6*noiseAt(p,vec2(60.,1450.)).a;
+  float pores=max(0.,noiseAt(p,vec2(320.,1600.)).b-1.12);
+  float vessel=max(0.,cos((p.y*2048.+knot)*pi/9.)+line*.23-.64);
+  float scratches=textureLod(scars,p,0.).r;
+  float grain=line*.16-pores*.5-vessel*.76-scratches*.93+noiseAt(p,vec2(960.,1780.)).g*.045;
+  float rough=.39+.13*vessel+.09*pores+.12*scratches+.045*noiseAt(p,vec2(19.,29.)).g+.035*line;
+  return vec2(grain,rough);
+}
+float oak(vec2 p){
+  float bends=noiseAt(p,vec2(4.,10.)).g*15.+noiseAt(p,vec2(9.,45.)).b*4.+noiseAt(p,vec2(26.,113.)).r*1.8;
+  float groove=sin((p.y*2048.+bends)*2.*pi/37.);
+  float wood=147.+14.*noiseAt(p,vec2(7.,24.)).a+13.*noiseAt(p,vec2(8.,100.)).g
+    +13.*noiseAt(p,vec2(17.,440.)).r+10.*noiseAt(p,vec2(60.,1200.)).a+noiseAt(p,vec2(740.,2048.)).g*5.;
+  return (wood-24.*exp(-16.*(groove+.3)*(groove+.3))+11.*groove)/255.;
 }
 vec2 heightPair(vec2 p){
   if(layer==1)return walnut(p);
@@ -79,13 +91,6 @@ vec2 heightPair(vec2 p){
   return vec2(wear*.24-scratch*.39,.27+wear*.145+.42*scratch);
 }
 void main(){
-  if(layer==2){
-    vec3 grain=textiles(st);
-    material=vec4(grain.r);
-    plasterPlane=grain.g;
-    ashPlane=grain.b;
-    return;
-  }
   // Two UNORM8 channels store signed height in [-4,4] with enough
   // precision to form the final 8-bit normal, even without float targets.
   vec2 field=heightPair(st);
@@ -107,9 +112,15 @@ void main(){
   material=vec4(.5+gain*vec2(dot(dx,decode),dot(dy,decode)),texture(heights,st).ba);
 }`
 
-export function loadSurfaces(gl,light) {
+export function queueSurfaces(gl) {
   const ext=gl.getExtension('EXT_texture_filter_anisotropic')
   const aniso=ext?gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT):1
+  const grains=program(gl,'织物纹理',fullScreen,grainSource)
+  const build=program(gl,'材质生成',fullScreen,buildSource)
+  const relief=program(gl,'材质法线',fullScreen,normals)
+  return {ext,aniso,grains,build,relief}
+}
+export function loadSurfaces(gl,{ext,aniso,grains,build,relief}) {
   const target=gl.TEXTURE_2D
   const maps={}
   function bind(unit,kind=target) {
@@ -132,8 +143,6 @@ export function loadSurfaces(gl,light) {
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL,false)
     if(img instanceof HTMLCanvasElement)img.width=img.height=1
   }
-  const build=program(gl,'材质生成',fullScreen,buildSource)
-  const relief=program(gl,'材质法线',fullScreen,normals)
   const noise=bind(11)
   const data=new Uint32Array(1024*1024)
   let s=4521
@@ -159,6 +168,7 @@ export function loadSurfaces(gl,light) {
   const scratch=bind(13)
   gl.texParameteri(target,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
   gl.texParameteri(target,gl.TEXTURE_MAG_FILTER,gl.NEAREST)
+  const fields=link(gl,grains,{noiseField:11})
   const gradient=link(gl,relief,{heights:13})
   const gain=gl.getUniformLocation(gradient,'gain')
   const id=link(gl,build,{noiseField:11,scars:12})
@@ -172,8 +182,7 @@ export function loadSurfaces(gl,light) {
   for(let i=0;i<3;i++)gl.framebufferTextureLayer(gl.FRAMEBUFFER,slots[i],planes,0,i)
   gl.drawBuffers(slots)
   gl.viewport(0,0,2048,2048)
-  gl.useProgram(id)
-  gl.uniform1i(layer,units.fibre)
+  gl.useProgram(fields)
   gl.drawArrays(gl.TRIANGLES,0,3)
   gl.drawBuffers([gl.COLOR_ATTACHMENT0])
   for(const slot of slots)gl.framebufferTextureLayer(gl.FRAMEBUFFER,slot,null,0,0)
@@ -203,11 +212,21 @@ export function loadSurfaces(gl,light) {
   gl.deleteTexture(noise)
   gl.deleteTexture(mask)
   gl.deleteTexture(scratch)
+  gl.deleteProgram(fields)
   gl.deleteProgram(gradient)
   gl.deleteProgram(id)
-  upload('baked',light,gl.RGBA8,true)
-  upload('labels',labels())
+  // Bottle labels cover every pixel with opaque ink. Upload the original
+  // bytes directly, avoiding a cross-adapter canvas conversion to sRGB.
+  const print=labels(),w=print.width,h=print.height
+  const ink=print.getContext('2d').getImageData(0,0,w,h)
+  const bottles=bind(units.labels)
+  gl.texImage2D(target,0,gl.SRGB8_ALPHA8,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(ink.data.buffer))
+  complete('labels',bottles,w,h)
+  print.width=print.height=1
   upload('artwork',artwork())
   upload('digits',numbers(),gl.R8)
-  return {maps,aniso}
+  return light=>{
+    upload('baked',light,gl.RGBA8,true)
+    return {maps,aniso}
+  }
 }
