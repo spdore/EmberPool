@@ -173,10 +173,17 @@ static void run(LPWSTR args,double start){
     detailed=wcsstr(args,L"--detailed")!=NULL;
     no_pre=wcsstr(args,L"--nopre")!=NULL;
     method=wcsstr(args,L"--quad")?1:wcsstr(args,L"--cross")?2:0;
+    if(!wcsstr(args,L"--serial"))begin_pictures(draw_hud);
     render_init();
     if(draw_hud)interface_init();
+    end_pictures();
+    log_line("Ready in %.2f ms",(now()-start)*1000.);
     predictions_init();
-    if(headless && wcsstr(args,L"--input-test"))test_input();
+    if(headless && wcsstr(args,L"--startup")){
+        first_local(args);
+        drain();
+        log_line("First present in %.2f ms",(now()-start)*1000.);
+    }else if(headless && wcsstr(args,L"--input-test"))test_input();
     else if(headless && wcsstr(args,L"--replay"))replay_input(args);
     else if(headless)tests(args,start);
     else play_local(args);

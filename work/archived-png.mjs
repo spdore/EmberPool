@@ -37,6 +37,23 @@ function read(data){
   }
   return {bytes,encoded,channels,h,pitch,first,last}
 }
+// The custom raster stream is only used on plain, non-interlaced assets.
+// Keep the source PNG when colour metadata would need interpretation.
+export function pngPixels(source){
+  const image=read(source)
+  if(!image || image.first!==33 || image.last+12!==source.length)return null
+  const {channels,pitch,h,bytes}=image
+  const width=pitch/channels,data=Buffer.alloc(width*h*4)
+  for(let y=0;y<h;y++){
+    const row=(pitch+1)*y+1
+    if(channels===4)bytes.copy(data,y*pitch,row,row+pitch)
+    else for(let x=0;x<width;x++){
+      const p=row+3*x,j=4*(y*width+x)
+      data[j]=bytes[p];data[j+1]=bytes[p+1];data[j+2]=bytes[p+2];data[j+3]=255
+    }
+  }
+  return {width,height:h,data}
+}
 function predict(filter,a,b,c){
   if(!filter)return 0
   if(filter===1)return a

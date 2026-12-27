@@ -9,7 +9,7 @@ import { bounds } from '../app/engine/bounds.mjs'
 import { table } from '../app/game.mjs'
 import { sessions, arrange } from '../app/sessions.mjs'
 import { packNative } from './native-pack.mjs'
-import { packedImage } from './archived-png.mjs'
+import { textureFile } from './raster-cache.mjs'
 
 const out='work/native'
 fs.mkdirSync(out,{recursive:true})
@@ -89,9 +89,20 @@ const shaders=fs.readFileSync(out+'/entries.txt','ascii').trim().split(/\s+/).ma
 if(!shaders.length)throw Error('Compile native shaders first')
 for(const name of shaders)add(name.slice(0,-4),fs.readFileSync(out+'/shaders/'+name))
 const imageCache='work/native/png-cache'
-for(const name of ['numbers','artwork','labels','scratches'])add(name,packedImage(out+'/art/'+name+'.png',imageCache))
+const originalImages=[]
+function picture(name,file){
+  const data=textureFile(file,imageCache)
+  add(name,data)
+  if(process.env.CHECK_PACK && data.toString('ascii',0,4)==='EPX1'){
+    const png=fs.readFileSync(file),header=Buffer.alloc(32)
+    header.write(name)
+    header.writeUInt32LE(png.length,28)
+    originalImages.push(header,png)
+  }
+}
+for(const name of ['numbers','artwork','labels','scratches'])picture(name,out+'/art/'+name+'.png')
 for(const name of ['indirect','crest','gauge','score','button','angle','eight','reds','choice0','choice1','spinrim','strike'])
-  add(name,packedImage('app/assets/'+name+'.png',imageCache))
+  picture(name,'app/assets/'+name+'.png')
 
 const data=packNative(entries,layouts)
 if(process.env.CHECK_PACK){
@@ -103,6 +114,7 @@ if(process.env.CHECK_PACK){
     raw.push(header,buf)
   }
   fs.writeFileSync(out+'/unpacked.bin',Buffer.concat(raw))
+  fs.writeFileSync(out+'/originals.bin',Buffer.concat(originalImages))
 }
 fs.writeFileSync(out+'/ember.pak',data)
 fs.writeFileSync(out+'/assets.rc',

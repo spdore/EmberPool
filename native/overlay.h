@@ -2,7 +2,7 @@
 #define EMBER_OVERLAY_H
 #include "alphabet.h"
 
-// GPU atlas. The illustrations on the left are the original embedded PNGs.
+// GPU atlas. The illustrations on the left use the original RGBA samples.
 // The right half contains antialiased glyphs from the local Windows font.
 enum ArtId {CREST,EIGHT_ICON,RED_ICON,SPIN_RIM,STRIKE_ICON,SCORE_PANEL,ANGLE_FACE,CHOICE,CHOICE_ON,GAUGE,BUTTON,ART_COUNT};
 typedef struct {int x,y,w,h;} Sprite;

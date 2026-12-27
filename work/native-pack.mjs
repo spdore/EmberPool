@@ -137,9 +137,9 @@ export function packNative(entries,layouts=new Map()){
     const header=Buffer.alloc(32)
     header.write(name)
     header.writeUInt32LE(value.length+mode*0x10000000,28)
-    // PNGs are already independently compressed. Leave them mapped in
+    // Textures are already independently compressed. Leave them mapped in
     // the executable, with no second allocation or startup decompression.
-    const keep=value.readUInt32LE(0)===0x474e5089
+    const keep=value.readUInt32LE(0)===0x474e5089 || value.readUInt32LE(0)===0x31585045
     const dst=keep?plain:packed
     dst.push(header,transform(value,mode),Buffer.alloc(align(value.length)-value.length))
     if(keep)raw+=32+align(value.length)

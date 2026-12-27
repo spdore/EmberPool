@@ -343,12 +343,15 @@ static void next_local(double dt){
     render_game(panel?0.:dt);
     input.dirty=0;
 }
-static void play_local(LPWSTR args){
+static void first_local(LPWSTR args){
     layout();
     locate(-100,-100);
     start_local(wcsstr(args,L"--sn")?SNOOKER:wcsstr(args,L"--skill")?ARCADE:wcsstr(args,L"--eight")?CLASSIC:-1);
     show_fps=wcsstr(args,L"--fps")!=NULL;
     next_local(0.);finish_screen();
+}
+static void play_local(LPWSTR args){
+    first_local(args);
     input.active=1;
     ShowWindow(window,SW_SHOW);
     UpdateWindow(window);

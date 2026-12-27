@@ -119,7 +119,7 @@ static int poll_window(void){
 int WINAPI wWinMain(HINSTANCE app,HINSTANCE prev,LPWSTR args,int mode){
     (void)prev;(void)mode;
     headless=wcsstr(args,L"--test")!=NULL;
-    draw_hud=!headless || wcsstr(args,L"--hud") || wcsstr(args,L"--input-test");
+    draw_hud=!headless || wcsstr(args,L"--hud") || wcsstr(args,L"--input-test") || wcsstr(args,L"--startup");
     if(headless)report=_wfopen(L"work/reports/native.log",L"wb");
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
@@ -136,6 +136,10 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE prev,LPWSTR args,int mode){
     if(FAILED(CoInitializeEx(NULL,COINIT_APARTMENTTHREADED)) ||
        FAILED(CoCreateInstance(&CLSID_WICImagingFactory,NULL,CLSCTX_INPROC_SERVER,
                                &IID_IWICImagingFactory,(void**)&wic)))fatal("Image service");
+    if(headless && wcsstr(args,L"--check-assets")){
+        check_rasters();
+        begin_pictures(1);check_rasters();end_pictures();
+    }
     screen_w=GetSystemMetrics(SM_CXSCREEN);
     screen_h=GetSystemMetrics(SM_CYSCREEN);
     log_line("Desktop %dx%d",screen_w,screen_h);

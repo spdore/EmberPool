@@ -1,6 +1,6 @@
 #ifndef EMBER_ARCHIVE_H
 #define EMBER_ARCHIVE_H
-// The executable owns raw PNG memory. Other resources are decoded once
+// The executable owns packed texture memory. Other resources are decoded once
 // into a contiguous arena and indexed without filenames on the filesystem.
 typedef struct {const uint8_t *p; uint32_t n;} Asset;
 typedef struct {const char *key;Asset data;} DirectoryItem;

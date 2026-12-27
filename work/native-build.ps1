@@ -60,7 +60,8 @@ Assert-LocalBuildResult 'Win64'
 if($CheckAssets){
     $check=Start-Process -FilePath (Join-Path $PWD.Path 'work/bin/Ember.exe') -ArgumentList '--test --check-assets --audio-test' -WorkingDirectory $PWD.Path -WindowStyle Hidden -Wait -PassThru
     Copy-Item -LiteralPath 'work/reports/native.log' -Destination 'work/reports/check-assets.log' -Force
-    Get-Content -LiteralPath 'work/reports/check-assets.log' | Select-String 'Assets |Archive passed|Audio passed|ERROR'
+    Get-Content -LiteralPath 'work/reports/check-assets.log' | Select-String 'Assets |Archive passed|Textures passed|Audio passed|ERROR'
     if($check.ExitCode){throw 'Packed resource verification failed'}
     Remove-Item -LiteralPath 'work/native/unpacked.bin'
+    Remove-Item -LiteralPath 'work/native/originals.bin'
 }

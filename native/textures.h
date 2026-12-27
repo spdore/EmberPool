@@ -128,9 +128,50 @@ static void material(int unit,DXGI_FORMAT fmt,const uint8_t *p,int w,int h,int f
     finish_face(im,0);
     read_view(unit,im);
 }
+#include "raster.h"
+#include "preload.h"
 static uint8_t *picture(const char *key,int *w,int *h) {
     Asset a=asset(key);
+    if(raster_file(a.p,a.n)){
+        uint8_t *p=take_picture(a,w,h);
+        if(!p)fatal("Texture decode: %s",key);
+        return p;
+    }
     return decode(a.p,a.n,w,h);
+}
+static void check_rasters(void){
+    FILE *file=_wfopen(L"work/native/originals.bin",L"rb");
+    if(!file)fatal("Build texture references with CHECK_PACK=1");
+    unsigned count=0;
+    uint64_t pixels=0;
+    uint8_t header[32];
+    double original=0.,packed=0.;
+    while(fread(header,1,32,file)==32){
+        const char *key=(const char *)header;
+        unsigned n=word32(header+28);
+        if(!memchr(key,0,28)||n>(16u<<20))fatal("Texture reference header");
+        uint8_t *png=allocate(n);
+        if(fread(png,1,n,file)!=n)fatal("Texture reference length");
+        int w,h,x,y;
+        double t=now();
+        uint8_t *a=decode(png,n,&w,&h);
+        original+=now()-t;
+        t=now();
+        uint8_t *b=picture(key,&x,&y);
+        packed+=now()-t;
+        if(x!=w||y!=h||memcmp(a,b,(size_t)4*w*h))fatal("Texture mismatch %s",key);
+        count++;pixels+=(uint64_t)w*h;
+        free(png);free(a);free(b);
+    }
+    unsigned expected=0;
+    for(unsigned j=0;j<COUNT(directory);j++){
+        Asset a=directory[j].data;
+        if(a.p&&raster_file(a.p,a.n))expected++;
+    }
+    if(ferror(file)||count!=expected)fatal("Incomplete texture references");
+    fclose(file);
+    log_line("Textures passed: %u, %llu identical RGBA pixels, PNG %.2f ms EPX %.2f ms",
+             count,(unsigned long long)pixels,original*1000.,packed*1000.);
 }
 static void art(int unit,const char *key,DXGI_FORMAT fmt,int flip,int mip) {
     int w,h;
