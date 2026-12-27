@@ -9,7 +9,8 @@ static void audio_update(void);
 static void audio_stop(void);
 static struct {
     int active,dirty,asleep,minimized,drag,moved,button,leave;
-    double x,y,sx,sy,horiz_time;
+    double x,y,sx,sy,horiz_time,target;
+    int hit_target,relative;
     uint8_t key[256];
     RECT previous;
 } input;
@@ -78,10 +79,16 @@ static void go(int action){
     case RESUME:set_pause(0);break;
     case AGAIN:start_local(play.game.mode);break;
     case HOME_SCREEN:start_local(-1);break;
-    case VIEW_MODE:settings.view=(settings.view+1)%3;break;
+    case VIEW_MODE:
+        settings.view=(settings.view+1)%3;
+        if(play.phase==STROKING||play.phase==ROLLING)shot_lens();
+        if(!panel)tip_message(camera_names[settings.view]);
+        break;
     case GUIDE:settings.guide^=1;break;
     case LOCK_ON:
-        play.anchor=settings.stable^=1;play.anchor_yaw=play.stick.a;break;
+        play.anchor=settings.stable^=1;play.anchor_yaw=play.stick.a;
+        if(!panel)tip_message(play.anchor?L"瞄准机位已锁定":L"镜头跟随瞄准方向");
+        break;
     case PATHS:
         play.paths^=1;discard_prediction();break;
     case SOUND:settings.muted^=1;break;
@@ -91,10 +98,10 @@ static void go(int action){
     case RANDOMIZE:settings.shuffle^=1;break;
     case FULLSCREEN:toggle_window();break;
     case TOP:
-        if(play.phase!=PLACING){play.top^=1;play.snap=1;}break;
-    case LOW_CAM:low_camera();break;
+        if(play.phase!=PLACING){stop_drag();play.top^=1;play.snap=1;}break;
+    case LOW_CAM:stop_drag();low_camera();break;
     case RESET:
-        play.top=0;reset_lens();break;
+        stop_drag();play.top=0;reset_lens();break;
     case CHALK_UP:chalk_cue();break;
     case FINE:play.fine^=1;break;
     case FIRE:if(!play.charge)fire();break;
@@ -132,6 +139,7 @@ static void press_key(unsigned key,int down){
         if(key==VK_RETURN)go(RESUME);
         return;
     }
+    if(key>=VK_NUMPAD1 && key<=VK_NUMPAD4)key=key-VK_NUMPAD1+'1';
     if(play.phase==MENU){
         if(key>='1'&&key<='3')go(START_POOL+key-'1');
         if(key==VK_RETURN)go(START_POOL);
@@ -144,6 +152,7 @@ static void press_key(unsigned key,int down){
     if(key==VK_TAB){clean_view^=1;ui.buttons=0;input.dirty=1;return;}
     if(key=='V')go(TOP);
     if(key=='R')go(RESET);
+    if(key=='B')go(VIEW_MODE);
     if(play.phase==PLACING){if(key==VK_RETURN)go(CONFIRM);return;}
     if(play.phase!=AIMING)return;
     switch(key){
@@ -186,7 +195,13 @@ static void move_control(double px,double py){
     locate(px,py);
     if(!input.drag)return;
     double dx=(px-input.x)/ui.scale,dy=(py-input.y)/ui.scale;
-    if(!input.moved && distance2(px-input.sx,py-input.sy)>square(2.*ui.scale))input.moved=1;
+    if(!input.moved){
+        double distance=distance2(px-input.sx,py-input.sy);
+        input.moved=input.drag==DIAL?distance>0.:distance>square(2.*ui.scale);
+        // Keep the press origin until the click threshold is crossed.
+        // Dropping the initial deltas made slow drags depend on mouse Hz.
+        if(input.drag==AIM_DRAG && !input.moved)return;
+    }
     switch(input.drag){
     case SPIN:{
         double r=spin_box.w*.5;
@@ -214,7 +229,8 @@ static void move_control(double px,double py){
     }
     case AIM_DRAG:case DIAL:
         if(play.phase!=AIMING||!input.moved)break;
-        if(overhead()&&input.drag==AIM_DRAG&&!precise_aim()){
+        if(precise_aim())input.relative=1;
+        if(!input.relative){
             double a;
             if(point_aim(px,py,0,&a))aim_at(a);
         }else turn(dx*(input.drag==DIAL?.038:.12));
@@ -225,7 +241,7 @@ static void move_control(double px,double py){
             play.map_x+=a.x-b.x;play.map_z+=a.z-b.z;limit_map();
         }else if(play.phase==AIMING){
             play.low=0;
-            play.orbit-=dx*.004;
+            play.orbit+=dx*.004;
             play.pitch=limit(play.pitch+dy*.0032,.065,1.47);
         }else{
             if(play.hold){
@@ -233,7 +249,7 @@ static void move_control(double px,double py){
                 play.watch_pitch=play.pose.pitch;
                 play.hold=0;
             }
-            play.watch_yaw-=dx*.004;
+            play.watch_yaw+=dx*.004;
             play.watch_pitch=limit(play.watch_pitch+dy*.0032,.19,1.51);
         }
         break;
@@ -247,10 +263,8 @@ static void press_pointer(int button,int down,double px,double py){
         move_control(px,py);
         int d=input.drag,click=!input.moved;
         stop_drag();
-        if(d==AIM_DRAG && click && !panel && play.phase==AIMING){
-            double a;
-            if(point_aim(px,py,1,&a))aim_at(a);
-        }
+        if(d==AIM_DRAG && click && !panel && !play.charge && play.phase==AIMING && input.hit_target)
+            aim_at(input.target);
         return;
     }
     if(input.drag)return;
@@ -266,6 +280,8 @@ static void press_pointer(int button,int down,double px,double py){
         else if(play.phase==AIMING)input.drag=AIM_DRAG;
     }
     if(!input.drag)return;
+    input.relative=input.drag==DIAL || !overhead();
+    input.hit_target=input.drag==AIM_DRAG && !play.charge && point_aim(px,py,1,&input.target);
     input.x=input.sx=px;input.y=input.sy=py;input.moved=0;
     input.button=button;
     if(!headless)SetCapture(window);

@@ -192,15 +192,18 @@ static void chalk_cue(void) {
     play.last_chalk=play.time;play.preview_dirty=1;
     sound_event(CHALK,1.,0.);
 }
+static void shot_lens(void){
+    play.hold=!play.game.turn && settings.view==HOLD;
+    play.watch_yaw=settings.view==ACROSS?-PI*.5:play.stick.a+play.orbit;
+    play.watch_pitch=1.08;
+    play.overview=1.;
+}
 static void shoot_now(void) {
     if(panel || !(play.phase==AIMING || (play.phase==THINKING&&!play.waiting)))return;
     if(!available(&play.game,play.stick.skill))return;
     if(!play.game.turn){
-        play.hold=settings.view==HOLD;
         play.shot_pose=play.pose;
-        play.watch_yaw=settings.view==ACROSS?-PI*.5:play.stick.a+play.orbit;
-        play.watch_pitch=1.08;
-        play.overview=1.;
+        shot_lens();
     }else play.hold=0;
     phase(STROKING);
 }

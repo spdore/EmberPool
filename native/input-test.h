@@ -35,6 +35,47 @@ static void test_button(int id){
     }
     fatal("Cannot find control %d",id);
 }
+static void test_camera_keys(void){
+    test_key('B');EXPECT(settings.view==ACROSS && play.banner==camera_names[ACROSS]);
+    test_key('B');EXPECT(settings.view==PULL_BACK);
+    test_key('B');EXPECT(settings.view==HOLD);
+    test_key(VK_NUMPAD4);EXPECT(play.stick.skill==4);
+    test_key(VK_NUMPAD4);EXPECT(play.stick.skill==0);
+    // A slow high-polling mouse must integrate the same total delta as
+    // one coalesced event, down to the initial click threshold.
+    const double x=screen_w*.5,y=screen_h*.42,a=play.stick.a;
+    press_pointer(1,1,x,y);
+    EXPECT(input.drag==AIM_DRAG);
+    for(int k=1;k<=8;k++)move_control(x+k*.5*ui.scale,y);
+    press_pointer(1,0,x+4.*ui.scale,y);
+    EXPECT(fabs(play.stick.a-a-.48*PI/180.)<1.e-10);
+    aim_at(a);
+    press_pointer(1,1,x,y);
+    move_control(x+4.*ui.scale,y);
+    press_pointer(1,0,x,y);
+    EXPECT(fabs(play.stick.a-a)<1.e-10);
+    test_key('V');test_frame();
+    const double mapx=screen_w*.65,mapy=screen_h*.56;
+    press_pointer(1,1,mapx,mapy);
+    EXPECT(input.hit_target);
+    double target=input.target;
+    press_pointer(1,0,mapx+.8*ui.scale,mapy);
+    EXPECT(play.stick.a==target);
+    aim_at(a);
+    press_key(VK_SHIFT,1);
+    press_pointer(1,1,mapx,mapy);
+    move_control(mapx+4.*ui.scale,mapy);
+    press_key(VK_SHIFT,0);
+    press_pointer(1,0,mapx+5.*ui.scale,mapy);
+    EXPECT(fabs(play.stick.a-a-(4./60.+1.)*.12*PI/180.)<1.e-10);
+    aim_at(a);
+    press_pointer(1,1,mapx,mapy);
+    test_key('V');test_frame();
+    press_pointer(1,0,mapx,mapy);
+    EXPECT(play.stick.a==a && !input.drag && !overhead());
+    test_key('R');test_frame();
+    play.banner=NULL;
+}
 static void test_input(void){
     input.active=1;
     layout();locate(-100,-100);
@@ -44,6 +85,7 @@ static void test_input(void){
     test_frame();test_frame();
     test_draw(.012,L"skill");
     EXPECT(play.phase==AIMING && arcade(&play.game) && play.game.count==16);
+    test_camera_keys();
     for(int i=1;i<=4;i++){
         test_key('0'+i);EXPECT(play.stick.skill==i);
         test_key('0'+i);EXPECT(!play.stick.skill);
@@ -89,7 +131,7 @@ static void test_input(void){
     test_key('H');EXPECT(!play.low);
     test_key('L');EXPECT(!play.anchor);
     test_drag(ui.w*.44,ui.h*.4,ui.w*.55,ui.h*.47,1);
-    EXPECT(fabs(play.orbit)>.1 && play.pitch>.38);
+    EXPECT(play.orbit>.1 && play.pitch>.38);
     test_key('R');test_key('L');test_frame();
     EXPECT(play.anchor && !play.orbit);
     press_key(VK_SPACE,1);test_frame();
@@ -111,6 +153,10 @@ static void test_input(void){
     EXPECT(play.phase==STROKING);
     for(int i=0;i<5;i++)test_draw(.06,NULL);
     EXPECT(play.phase==ROLLING && play.game.shot.skill==1 && !play.game.energy[0]);
+    EXPECT(play.hold);
+    test_key('B');EXPECT(!play.hold && play.watch_yaw==-PI*.5);
+    test_key('B');EXPECT(!play.hold && play.watch_yaw==play.stick.a+play.orbit);
+    test_key('B');EXPECT(play.hold && play.overview==1.);
     int n=0;
     while(play.phase==ROLLING && ++n<300)test_draw(.092,NULL);
     EXPECT(n<300 && !play.game.opening);
