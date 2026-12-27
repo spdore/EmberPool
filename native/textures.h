@@ -132,12 +132,9 @@ static void material(int unit,DXGI_FORMAT fmt,const uint8_t *p,int w,int h,int f
 #include "preload.h"
 static uint8_t *picture(const char *key,int *w,int *h) {
     Asset a=asset(key);
-    if(raster_file(a.p,a.n)){
-        uint8_t *p=take_picture(a,w,h);
-        if(!p)fatal("Texture decode: %s",key);
-        return p;
-    }
-    return decode(a.p,a.n,w,h);
+    uint8_t *p=take_picture(a,w,h);
+    if(!p)fatal("Texture decode: %s",key);
+    return p;
 }
 static void check_rasters(void){
     FILE *file=_wfopen(L"work/native/originals.bin",L"rb");
@@ -154,7 +151,7 @@ static void check_rasters(void){
         if(fread(png,1,n,file)!=n)fatal("Texture reference length");
         int w,h,x,y;
         double t=now();
-        uint8_t *a=decode(png,n,&w,&h);
+        uint8_t *a=decode(wic,png,n,&w,&h);
         original+=now()-t;
         t=now();
         uint8_t *b=picture(key,&x,&y);

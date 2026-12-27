@@ -50,6 +50,13 @@ static void log_line(const char *fmt,...) {
     fflush(report);
     va_end(ap);
 }
+static double load_mark;
+static void load_stage(const char *name){
+    if(load_mark==0.)return;
+    double t=now();
+    log_line("startup %-18s %.3f ms",name,(t-load_mark)*1000.);
+    load_mark=t;
+}
 static _Noreturn void fatal(const char *fmt,...) {
     char msg[4096];
     va_list ap;
@@ -65,18 +72,18 @@ static void *allocate(size_t n){
     if(!p)fatal("Allocation failed (%zu bytes)",n);
     return p;
 }
-static uint8_t *decode(const void *bytes,size_t size,int *w,int *h) {
+static uint8_t *decode(IWICImagingFactory *factory,const void *bytes,size_t size,int *w,int *h) {
     IWICStream *s=NULL;
     IWICBitmapDecoder *d=NULL;
     IWICBitmapFrameDecode *frame=NULL;
     IWICFormatConverter *c=NULL;
     UINT width,height;
-    if(FAILED(IWICImagingFactory_CreateStream(wic,&s)) ||
+    if(FAILED(IWICImagingFactory_CreateStream(factory,&s)) ||
        FAILED(IWICStream_InitializeFromMemory(s,(BYTE*)bytes,(DWORD)size)) ||
-       FAILED(IWICImagingFactory_CreateDecoderFromStream(wic,(IStream*)s,NULL,WICDecodeMetadataCacheOnDemand,&d)) ||
+       FAILED(IWICImagingFactory_CreateDecoderFromStream(factory,(IStream*)s,NULL,WICDecodeMetadataCacheOnDemand,&d)) ||
        FAILED(IWICBitmapDecoder_GetFrame(d,0,&frame)) ||
        FAILED(IWICBitmapFrameDecode_GetSize(frame,&width,&height)) ||
-       FAILED(IWICImagingFactory_CreateFormatConverter(wic,&c)) ||
+       FAILED(IWICImagingFactory_CreateFormatConverter(factory,&c)) ||
        FAILED(IWICFormatConverter_Initialize(c,(IWICBitmapSource*)frame,&GUID_WICPixelFormat32bppRGBA,
                 WICBitmapDitherTypeNone,NULL,0,WICBitmapPaletteTypeCustom)))fatal("WIC decoder");
     uint8_t *rgba=allocate((size_t)width*height*4);
@@ -125,6 +132,7 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE prev,LPWSTR args,int mode){
     QueryPerformanceFrequency(&f);
     clock_scale=1./f.QuadPart;
     const double start=now();
+    if(headless && wcsstr(args,L"--startup"))load_mark=start;
     HRSRC source=FindResourceW(app,MAKEINTRESOURCEW(20),RT_RCDATA);
     if(!source)fatal("Asset archive missing");
     assets=LockResource(LoadResource(app,source));
@@ -160,6 +168,7 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE prev,LPWSTR args,int mode){
     window=CreateWindowExW(0,wc.lpszClassName,L"余烬台球 · Ember",WS_POPUP,
        0,0,screen_w,screen_h,NULL,NULL,app,NULL);
     if(!window)fatal("Window allocation failed");
+    load_stage("window");
     run(args,start);
     DestroyWindow(window);
     IWICImagingFactory_Release(wic);CoUninitialize();

@@ -173,7 +173,9 @@ static void run(LPWSTR args,double start){
     detailed=wcsstr(args,L"--detailed")!=NULL;
     no_pre=wcsstr(args,L"--nopre")!=NULL;
     method=wcsstr(args,L"--quad")?1:wcsstr(args,L"--cross")?2:0;
-    if(!wcsstr(args,L"--serial"))begin_pictures(draw_hud);
+    serial_start=wcsstr(args,L"--serial")!=NULL;
+    if(!serial_start)begin_pictures(draw_hud);
+    if(draw_hud)begin_letters();
     render_init();
     if(draw_hud)interface_init();
     end_pictures();

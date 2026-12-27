@@ -1,7 +1,8 @@
 #ifndef EMBER_PRELOAD_H
 #define EMBER_PRELOAD_H
 // Decode embedded pixel data while D3D creates the device and pipelines.
-// Only the main thread touches WIC, the command list, and the upload heap.
+// Each worker opens its own WIC factory only if it sees a PNG. Only the
+// main thread touches the command list and the upload heap.
 // Workers terminate as soon as the one-time queue is empty.
 typedef struct {
     Asset asset;
@@ -19,19 +20,34 @@ static struct {
 } preload;
 static DWORD WINAPI unpack_worker(LPVOID ignored){
     (void)ignored;
+    IWICImagingFactory *decoder=NULL;
+    int initialized=0;
     for(;;){
         unsigned index=(unsigned)InterlockedIncrement(&preload.next)-1;
         if(index>=preload.count)break;
         PictureJob *q=preload.job+index;
         double start=now();
-        q->rgba=unpack_raster(q->asset.p,q->asset.n,&q->w,&q->h);
+        Asset a=q->asset;
+        if(raster_file(a.p,a.n))q->rgba=unpack_raster(a.p,a.n,&q->w,&q->h);
+        else {
+            if(!initialized && SUCCEEDED(CoInitializeEx(NULL,COINIT_MULTITHREADED))){
+                initialized=1;
+                CoCreateInstance(&CLSID_WICImagingFactory,NULL,CLSCTX_INPROC_SERVER,
+                                 &IID_IWICImagingFactory,(void**)&decoder);
+            }
+            if(decoder)q->rgba=decode(decoder,a.p,a.n,&q->w,&q->h);
+        }
         q->time=now()-start;
         SetEvent(q->ready);
     }
+    if(decoder)IWICImagingFactory_Release(decoder);
+    if(initialized)CoUninitialize();
     return 0;
 }
 static void queue_picture(Asset a){
-    if(!raster_file(a.p,a.n) || preload.count>=COUNT(preload.job))return;
+    static const unsigned char png[]={137,80,78,71,13,10,26,10};
+    if(preload.count>=COUNT(preload.job))return;
+    if(!raster_file(a.p,a.n) && (a.n<8 || memcmp(a.p,png,8)))return;
     for(unsigned i=0;i<preload.count;i++)if(preload.job[i].asset.p==a.p)return;
     HANDLE ready=CreateEventW(NULL,TRUE,FALSE,NULL);
     if(ready)preload.job[preload.count++]=(PictureJob){.asset=a,.ready=ready};
@@ -64,7 +80,8 @@ static uint8_t *take_picture(Asset a,int *w,int *h){
         *w=q->w;*h=q->h;q->rgba=NULL;
         return pixels;
     }
-    return unpack_raster(a.p,a.n,w,h);
+    if(raster_file(a.p,a.n))return unpack_raster(a.p,a.n,w,h);
+    return decode(wic,a.p,a.n,w,h);
 }
 static void end_pictures(void){
     for(unsigned i=0;i<preload.threads;i++){

@@ -31,6 +31,7 @@ static void resize_targets(void) {
 }
 static void render_init(void) {
     gpu_init();
+    load_stage("device");
     check_shading();
     if(coverage>1){
         DXGI_FORMAT types[]={scene_hdr,DEPTH};
@@ -42,12 +43,17 @@ static void render_init(void) {
     }
     init_tables();
     pipelines_init();
+    load_stage("pipelines");
     begin_commands();
     upload_frame();
     geometry_init();
+    load_stage("geometry");
     surfaces();
+    load_stage("surfaces");
     room_probe();
+    load_stage("reflections");
     wait_ticket(submit());
+    load_stage("scene_wait");
     read_view(6,maps[6]);
     free_staging();
     if(coverage>1||scene_hdr!=HDR){building_scene=1;pipelines_init();building_scene=0;}
@@ -58,6 +64,7 @@ static void render_init(void) {
     }
     log_line("GPU scene initialized, %u texture descriptors",textures.count);
     resize_targets();
+    load_stage("targets");
 }
 static void static_scene(void){
     target(color_target,depth_target,gpu_w,gpu_h,1);

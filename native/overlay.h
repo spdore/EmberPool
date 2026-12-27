@@ -61,8 +61,21 @@ static void raster_letters(uint32_t *pixels){
         pixels[j*ATLAS_W+FONT_W+i]=0xffffffu|(bitmap[j*FONT_W+i]<<24);
     SelectObject(dc,old);DeleteObject(sheet);DeleteDC(dc);
 }
+static uint32_t *sheet_pixels;
+static HANDLE letter_thread;
+static DWORD WINAPI prepare_letters(LPVOID pixels){
+    raster_letters(pixels);
+    return 0;
+}
+static void begin_letters(void){
+    sheet_pixels=allocate((size_t)ATLAS_W*ATLAS_H*4);
+    SYSTEM_INFO sys;
+    GetSystemInfo(&sys);
+    if(!serial_start && sys.dwNumberOfProcessors>=4)
+        letter_thread=CreateThread(NULL,0,prepare_letters,sheet_pixels,0,NULL);
+}
 static void interface_init(void){
-    uint32_t *pixels=allocate((size_t)ATLAS_W*ATLAS_H*4);
+    uint32_t *pixels=sheet_pixels;
     for(unsigned i=0;i<ART_COUNT;i++){
         Origin a=artwork[i];
         int w,h;
@@ -73,12 +86,21 @@ static void interface_init(void){
         images[i]=(Sprite){a.x,a.y,w,h};
         free(p);
     }
-    raster_letters(pixels);
+    load_stage("illustrations");
+    if(letter_thread){
+        if(WaitForSingleObject(letter_thread,INFINITE)!=WAIT_OBJECT_0)fatal("Font worker");
+        CloseHandle(letter_thread);
+        letter_thread=NULL;
+    }else raster_letters(pixels);
+    load_stage("fonts");
     begin_commands();
     material(13,RGBA,(const uint8_t*)pixels,ATLAS_W,ATLAS_H,0,1);
+    load_stage("atlas");
     wait_ticket(submit());
     free_staging();
     free(pixels);
+    sheet_pixels=NULL;
+    load_stage("atlas_wait");
     log_line("HUD atlas %dx%d, %zu local glyphs",ATLAS_W,ATLAS_H,COUNT(alphabet));
 }
 typedef struct {float x,y,w,h,color,alpha,uv,kind;} SpriteQuad;

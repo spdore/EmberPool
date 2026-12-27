@@ -5,12 +5,13 @@ const {readFileSync,writeFileSync,mkdirSync}=require('node:fs')
 const {resolve,basename}=require('node:path')
 const assert=require('node:assert/strict')
 const gpu=require('./gpu.cjs')
-const [binary='work/bin/Ember.exe',png]=process.argv.slice(2)
+const [binary='work/bin/Ember.exe',png,previous]=process.argv.slice(2)
 const variants=[
   {name:'serial',exe:binary,args:['--serial']},
   {name:'threaded',exe:binary,args:[]},
 ]
 if(png)variants.unshift({name:'png',exe:png,args:['--serial']})
+if(previous)variants.unshift({name:'old',exe:previous,args:[]})
 const n=variants.length,rounds=+(process.env.STARTUP_ROUNDS||2*n)
 assert(Number.isInteger(rounds)&&rounds>0&&rounds<=60)
 const result={rounds,executables:variants.map(v=>basename(v.exe)),samples:[],median:{}}
@@ -33,6 +34,7 @@ for(let round=-1;round<rounds;round++){
       return value
     }
     const data={
+      stages:Object.fromEntries([...log.matchAll(/^startup +(\S+) +([.0-9]+) ms/gm)].map(([,k,t])=>[k,+t])),
       archive:ms(/^Assets .* in ([.0-9]+) ms/m),
       ready:ms(/^Ready in ([.0-9]+) ms/m),
       first:ms(/^First present in ([.0-9]+) ms/m),

@@ -12,7 +12,20 @@ enum Pass {
 };
 static ID3D12PipelineState *pipe[PASS_COUNT];
 #include "counters.h"
-static void make_pipe(enum Pass id,const char *vert,const char *frag,int layout,int cull,int zmode,int blend,DXGI_FORMAT format) {
+// All shader code and input layouts are immutable for this batch. A worker
+// owns exactly one pipeline slot at a time. No command list crosses a thread.
+typedef struct {
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC desc;
+    enum Pass id;
+    const char *label;
+    HRESULT result;
+} PipelineJob;
+typedef struct {
+    PipelineJob recipe[PASS_COUNT];
+    unsigned count;
+    LONG next;
+} PipelineBatch;
+static void make_pipe(PipelineBatch *batch,enum Pass id,const char *vert,const char *frag,int layout,int cull,int zmode,int blend,DXGI_FORMAT format) {
     static const D3D12_INPUT_ELEMENT_DESC mesh[]={
         {"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,0,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
         {"NORMAL",0,DXGI_FORMAT_R16G16B16A16_SNORM,0,12,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
@@ -64,47 +77,81 @@ static void make_pipe(enum Pass id,const char *vert,const char *frag,int layout,
         d.DepthStencilState.DepthFunc=zmode==Z_ALL?D3D12_COMPARISON_FUNC_ALWAYS:zmode==Z_MATCH?D3D12_COMPARISON_FUNC_EQUAL:D3D12_COMPARISON_FUNC_LESS;
     }
     RELEASE(pipe[id]);
-    HRESULT hr=DEV(CreateGraphicsPipelineState,&d,IID_CREATE(ID3D12PipelineState,pipe[id]));
-    if(FAILED(hr))fatal("PSO %s %s error %08lx",vert,frag?frag:"depth",(unsigned long)hr);
+    batch->recipe[batch->count++]=(PipelineJob){d,id,frag?frag:vert,E_PENDING};
+}
+static void build_pipeline(PipelineJob *job){
+    job->result=DEV(CreateGraphicsPipelineState,&job->desc,IID_CREATE(ID3D12PipelineState,pipe[job->id]));
+}
+static DWORD WINAPI build_pipeline_jobs(LPVOID ptr){
+    PipelineBatch *batch=ptr;
+    for(;;){
+        unsigned n=(unsigned)InterlockedIncrement(&batch->next)-1;
+        if(n>=batch->count)break;
+        build_pipeline(batch->recipe+n);
+    }
+    return 0;
+}
+static void finish_pipelines(PipelineBatch *batch){
+    SYSTEM_INFO sys;
+    GetSystemInfo(&sys);
+    int jobs=serial_start?1:sys.dwNumberOfProcessors>=12?6:sys.dwNumberOfProcessors>=8?4:sys.dwNumberOfProcessors>=4?2:1;
+    HANDLE threads[5];
+    int n=0;
+    for(int i=1;i<jobs;i++){
+        HANDLE t=CreateThread(NULL,0,build_pipeline_jobs,batch,0,NULL);
+        if(t)threads[n++]=t;
+    }
+    build_pipeline_jobs(batch);
+    for(int i=0;i<n;i++){
+        if(WaitForSingleObject(threads[i],INFINITE)!=WAIT_OBJECT_0)fatal("Pipeline worker");
+        CloseHandle(threads[i]);
+    }
+    for(unsigned i=0;i<batch->count;i++){
+        PipelineJob *job=batch->recipe+i;
+        if(n && FAILED(job->result))build_pipeline(job);
+        if(FAILED(job->result))fatal("PSO %s error %08lx",job->label,(unsigned long)job->result);
+    }
 }
 static void pipelines_init(void) {
-    make_pipe(MIP_LDR,"vs_full","ps_mip",EMPTY,0,Z_NONE,OPAQUE,RGBA);
-    make_pipe(MIP_GAMMA,"vs_full","ps_mip",EMPTY,0,Z_NONE,OPAQUE,SRGB);
-    make_pipe(MIP_R,"vs_full","ps_mip",EMPTY,0,Z_NONE,OPAQUE,R8);
-    make_pipe(MIP_HDR,"vs_full","ps_mip",EMPTY,0,Z_NONE,OPAQUE,HDR);
-    make_pipe(SURFACES,"vs_full","ps_surface",EMPTY,0,Z_NONE,OPAQUE,RGBA);
-    if(temporal)make_pipe(TEMPORAL,"vs_full","ps_temporal",EMPTY,0,Z_NONE,OPAQUE,RGBA);
-    make_pipe(RESOLVE,"vs_full","ps_resolve",EMPTY,0,Z_NONE,OPAQUE,RGBA);
-    if(keep_backbuffers)make_pipe(TILE_RESOLVE,"vs_tile","ps_resolve_tile",STAMPS,0,Z_NONE,OPAQUE,RGBA);
-    make_pipe(RESTORE,"vs_tile","ps_restore",STAMPS,0,Z_ALL,OPAQUE,HDR);
-    if(coverage==1)make_pipe(RESTORE_COLOR,"vs_tile","ps_restore_color",STAMPS,0,Z_NONE,OPAQUE,HDR);
-    make_pipe(FLOOR,"vs_inst","ps_floor",INSTANCED,1,Z_FRONT,OPAQUE,HDR);
-    make_pipe(DEPTH_ONLY,"vs_depth",NULL,INSTANCED,1,Z_FRONT,LIGHTLESS,HDR);
-    make_pipe(LOUNGE,"vs_inst","ps_lounge",INSTANCED,1,Z_MATCH,OPAQUE,HDR);
+    PipelineBatch batch={0};
+    make_pipe(&batch,MIP_LDR,"vs_full","ps_mip",EMPTY,0,Z_NONE,OPAQUE,RGBA);
+    make_pipe(&batch,MIP_GAMMA,"vs_full","ps_mip",EMPTY,0,Z_NONE,OPAQUE,SRGB);
+    make_pipe(&batch,MIP_R,"vs_full","ps_mip",EMPTY,0,Z_NONE,OPAQUE,R8);
+    make_pipe(&batch,MIP_HDR,"vs_full","ps_mip",EMPTY,0,Z_NONE,OPAQUE,HDR);
+    make_pipe(&batch,SURFACES,"vs_full","ps_surface",EMPTY,0,Z_NONE,OPAQUE,RGBA);
+    if(temporal)make_pipe(&batch,TEMPORAL,"vs_full","ps_temporal",EMPTY,0,Z_NONE,OPAQUE,RGBA);
+    make_pipe(&batch,RESOLVE,"vs_full","ps_resolve",EMPTY,0,Z_NONE,OPAQUE,RGBA);
+    if(keep_backbuffers)make_pipe(&batch,TILE_RESOLVE,"vs_tile","ps_resolve_tile",STAMPS,0,Z_NONE,OPAQUE,RGBA);
+    make_pipe(&batch,RESTORE,"vs_tile","ps_restore",STAMPS,0,Z_ALL,OPAQUE,HDR);
+    if(coverage==1)make_pipe(&batch,RESTORE_COLOR,"vs_tile","ps_restore_color",STAMPS,0,Z_NONE,OPAQUE,HDR);
+    make_pipe(&batch,FLOOR,"vs_inst","ps_floor",INSTANCED,1,Z_FRONT,OPAQUE,HDR);
+    make_pipe(&batch,DEPTH_ONLY,"vs_depth",NULL,INSTANCED,1,Z_FRONT,LIGHTLESS,HDR);
+    make_pipe(&batch,LOUNGE,"vs_inst","ps_lounge",INSTANCED,1,Z_MATCH,OPAQUE,HDR);
     if(!no_pre){
-        make_pipe(WALL_PLAIN,"vs_inst","ps_plain",INSTANCED,1,Z_MATCH,OPAQUE,HDR);
-        make_pipe(WALL_WOOD,"vs_inst","ps_wood",INSTANCED,1,Z_MATCH,OPAQUE,HDR);
-        make_pipe(WALL_LAMP,"vs_inst","ps_lamp",INSTANCED,1,Z_MATCH,OPAQUE,HDR);
+        make_pipe(&batch,WALL_PLAIN,"vs_inst","ps_plain",INSTANCED,1,Z_MATCH,OPAQUE,HDR);
+        make_pipe(&batch,WALL_WOOD,"vs_inst","ps_wood",INSTANCED,1,Z_MATCH,OPAQUE,HDR);
+        make_pipe(&batch,WALL_LAMP,"vs_inst","ps_lamp",INSTANCED,1,Z_MATCH,OPAQUE,HDR);
     }
-    make_pipe(GLASS,"vs_inst","ps_glass",INSTANCED,1,Z_READ,ALPHA,HDR);
-    make_pipe(BOTTLE,"vs_bottle","ps_bottle",INSTANCED,1,Z_FRONT,OPAQUE,HDR);
-    make_pipe(ART,"vs_fixed","ps_art",MESH,1,Z_READ,ALPHA,HDR);
-    make_pipe(FIXTURE,"vs_fixed","ps_frame",MESH,1,Z_FRONT,OPAQUE,HDR);
-    make_pipe(FRAME,"vs_quarter","ps_frame",MESH,0,Z_FRONT,OPAQUE,HDR);
-    make_pipe(BED,"vs_quarter","ps_bed",MESH,0,Z_FRONT,OPAQUE,HDR);
-    make_pipe(RAILS,"vs_quarter","ps_rails",MESH,0,Z_FRONT,OPAQUE,HDR);
-    make_pipe(SHAFT,"vs_quarter","ps_shaft",MESH,0,Z_MATCH,ALPHA,HDR);
-    make_pipe(CUE,"vs_cue","ps_cue",MESH,1,Z_READ,ALPHA,HDR);
-    make_pipe(BALL,"vs_ball","ps_ball",EMPTY,0,Z_FRONT,OPAQUE,HDR);
-    make_pipe(CONTACT,"vs_contact","ps_contact",EMPTY,0,Z_READ,ALPHA,HDR);
-    make_pipe(STAMP,"vs_stamp",temporal?"ps_stamp":"ps_stamp_disc",STAMPS,0,Z_READ,ALPHA,HDR);
-    make_pipe(GLOW,"vs_glow",temporal?"ps_glow":"ps_glow_disc",STAMPS,0,Z_READ,ADD,HDR);
-    make_pipe(PATH,"vs_path","ps_path",STAMPS,0,Z_READ,ALPHA,HDR);
-    make_pipe(TOP_PATH,"vs_path","ps_path",STAMPS,0,Z_NONE,ALPHA,HDR);
-    make_pipe(PULSE,"vs_pulse","ps_pulse",EMPTY,0,Z_READ,ADD,HDR);
-    make_pipe(RUB,"vs_chalk","ps_chalk",MESH,0,Z_FRONT,OPAQUE,HDR);
-    make_pipe(DUST,"vs_dust","ps_dust",EMPTY,0,Z_READ,ALPHA,HDR);
-    if(draw_hud)make_pipe(OVERLAY,"vs_overlay","ps_overlay",STAMPS,0,Z_NONE,ALPHA,RGBA);
+    make_pipe(&batch,GLASS,"vs_inst","ps_glass",INSTANCED,1,Z_READ,ALPHA,HDR);
+    make_pipe(&batch,BOTTLE,"vs_bottle","ps_bottle",INSTANCED,1,Z_FRONT,OPAQUE,HDR);
+    make_pipe(&batch,ART,"vs_fixed","ps_art",MESH,1,Z_READ,ALPHA,HDR);
+    make_pipe(&batch,FIXTURE,"vs_fixed","ps_frame",MESH,1,Z_FRONT,OPAQUE,HDR);
+    make_pipe(&batch,FRAME,"vs_quarter","ps_frame",MESH,0,Z_FRONT,OPAQUE,HDR);
+    make_pipe(&batch,BED,"vs_quarter","ps_bed",MESH,0,Z_FRONT,OPAQUE,HDR);
+    make_pipe(&batch,RAILS,"vs_quarter","ps_rails",MESH,0,Z_FRONT,OPAQUE,HDR);
+    make_pipe(&batch,SHAFT,"vs_quarter","ps_shaft",MESH,0,Z_MATCH,ALPHA,HDR);
+    make_pipe(&batch,CUE,"vs_cue","ps_cue",MESH,1,Z_READ,ALPHA,HDR);
+    make_pipe(&batch,BALL,"vs_ball","ps_ball",EMPTY,0,Z_FRONT,OPAQUE,HDR);
+    make_pipe(&batch,CONTACT,"vs_contact","ps_contact",EMPTY,0,Z_READ,ALPHA,HDR);
+    make_pipe(&batch,STAMP,"vs_stamp",temporal?"ps_stamp":"ps_stamp_disc",STAMPS,0,Z_READ,ALPHA,HDR);
+    make_pipe(&batch,GLOW,"vs_glow",temporal?"ps_glow":"ps_glow_disc",STAMPS,0,Z_READ,ADD,HDR);
+    make_pipe(&batch,PATH,"vs_path","ps_path",STAMPS,0,Z_READ,ALPHA,HDR);
+    make_pipe(&batch,TOP_PATH,"vs_path","ps_path",STAMPS,0,Z_NONE,ALPHA,HDR);
+    make_pipe(&batch,PULSE,"vs_pulse","ps_pulse",EMPTY,0,Z_READ,ADD,HDR);
+    make_pipe(&batch,RUB,"vs_chalk","ps_chalk",MESH,0,Z_FRONT,OPAQUE,HDR);
+    make_pipe(&batch,DUST,"vs_dust","ps_dust",EMPTY,0,Z_READ,ALPHA,HDR);
+    if(draw_hud)make_pipe(&batch,OVERLAY,"vs_overlay","ps_overlay",STAMPS,0,Z_NONE,ALPHA,RGBA);
+    finish_pipelines(&batch);
 }
 static void set_pass(enum Pass id,int strip){
     if(__builtin_expect(counts.active,0))counters_open(id);

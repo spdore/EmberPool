@@ -76,6 +76,7 @@ static _Alignas(64) ClipPlane planes[6];
 static unsigned calls,triangles,visible_count,uploaded_bytes;
 static unsigned samples=2,coverage=1;
 static int building_scene,method,no_pre,temporal;
+static int serial_start;
 static unsigned color_target=4,depth_target;
 static int gpu_w,gpu_h;
 static double timer_frequency;
@@ -203,32 +204,41 @@ static void constants(const void *src,unsigned offset,unsigned count){
 }
 static void gpu_init(void) {
     VERIFY(CreateDXGIFactory2(0,IID_CREATE(IDXGIFactory4,factory)));
+    load_stage("factory");
     IDXGIFactory5 *f5=NULL;
     if(SUCCEEDED(INV(factory,QueryInterface,IID_CREATE(IDXGIFactory5,f5)))) {
         INV(f5,CheckFeatureSupport,DXGI_FEATURE_PRESENT_ALLOW_TEARING,&allow_tearing,sizeof allow_tearing);
         RELEASE(f5);
     }
-    IDXGIAdapter1 *best=NULL;
-    SIZE_T largest=0;
-    for(UINT i=0;;i++){
-        IDXGIAdapter1 *a=NULL;
-        if(FAILED(INV(factory,EnumAdapters1,i,&a)))break;
-        DXGI_ADAPTER_DESC1 info;
-        INV(a,GetDesc1,&info);
-        if(!(info.Flags&DXGI_ADAPTER_FLAG_SOFTWARE) &&
-           SUCCEEDED(D3D12CreateDevice((IUnknown*)a,D3D_FEATURE_LEVEL_11_0,&IID_ID3D12Device,NULL)) &&
-           (!best || info.DedicatedVideoMemory>largest)){
-            RELEASE(best);best=a;largest=info.DedicatedVideoMemory;
-        }else RELEASE(a);
+    // Rank by dedicated memory with stable ties. Try the real device once
+    // on the preferred adapter. Only open another driver if that fails.
+    SIZE_T ceiling=SIZE_MAX;
+    UINT skipped=0;
+    DXGI_ADAPTER_DESC1 info={0};
+    for(;;){
+        IDXGIAdapter1 *best=NULL;
+        UINT after=0;
+        for(UINT i=0;;i++){
+            IDXGIAdapter1 *a=NULL;
+            if(FAILED(INV(factory,EnumAdapters1,i,&a)))break;
+            DXGI_ADAPTER_DESC1 desc;
+            if(SUCCEEDED(INV(a,GetDesc1,&desc)) && !(desc.Flags&DXGI_ADAPTER_FLAG_SOFTWARE) &&
+               (desc.DedicatedVideoMemory<ceiling || (desc.DedicatedVideoMemory==ceiling && i>=skipped)) &&
+               (!best || desc.DedicatedVideoMemory>info.DedicatedVideoMemory)){
+                RELEASE(best);best=a;info=desc;after=i+1;
+            }else RELEASE(a);
+        }
+        if(!best)fatal("A D3D12 device at feature level 11.0 is required.");
+        load_stage("rank");
+        HRESULT status=D3D12CreateDevice((IUnknown*)best,D3D_FEATURE_LEVEL_11_0,IID_CREATE(ID3D12Device,device));
+        RELEASE(best);
+        if(SUCCEEDED(status))break;
+        ceiling=info.DedicatedVideoMemory;skipped=after;
     }
-    if(!best)fatal("A D3D12 device at feature level 11.0 is required.");
-    DXGI_ADAPTER_DESC1 info;
-    INV(best,GetDesc1,&info);
+    load_stage("open");
     char id[384]={0};
     WideCharToMultiByte(CP_UTF8,0,info.Description,-1,id,sizeof id,NULL,NULL);
-    log_line("GPU %s | D3D12 | VRAM %zu MiB | allow-tearing %d | CPU %s",id,largest>>20,allow_tearing,kernel.name);
-    VERIFY(D3D12CreateDevice((IUnknown*)best,D3D_FEATURE_LEVEL_11_0,IID_CREATE(ID3D12Device,device)));
-    RELEASE(best);
+    log_line("GPU %s | D3D12 | VRAM %zu MiB | allow-tearing %d | CPU %s",id,info.DedicatedVideoMemory>>20,allow_tearing,kernel.name);
     D3D12_COMMAND_QUEUE_DESC q={.Type=D3D12_COMMAND_LIST_TYPE_DIRECT};
     VERIFY(DEV(CreateCommandQueue,&q,IID_CREATE(ID3D12CommandQueue,queue)));
     UINT64 frequency;
