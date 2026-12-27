@@ -34,7 +34,7 @@ try {
   const stages = []
   await stage('menu')
   await w.locator('#loading').waitFor({ state: 'hidden', timeout: 85000 })
-  assert.match(await w.title(), /1\.3/)
+  assert.equal(await w.title(), '余烬台球 · Ember 2.0')
   if (process.env.CHECK_UPGRADE) {
     // Exercise both legacy preferences in the isolated test profile only.
     for (const legacy of ['true', 'false']) {
@@ -68,7 +68,7 @@ try {
   await stage('aim')
   await view('eight')
   assert.equal(await w.locator('#fps').isVisible(), false)
-  await key('F3')
+  await key('P')
   await w.waitForFunction(() => Number(document.querySelector('#fps').textContent) > 0)
   assert.equal(await w.locator('#fps').isVisible(), true)
   await view('counter')
@@ -95,11 +95,14 @@ try {
     delete gl.flush
     delete window.testFrames
   })
-  console.log('F3, pause and render resume OK')
+  console.log('P, pause and render resume OK')
   await key('F3')
   assert.equal(await w.locator('#fps').isVisible(), false)
   const previousPreference = await w.evaluate(() => localStorage.getItem('trace'))
   await key('p')
+  assert.equal(await w.locator('#fps').isVisible(), true)
+  await key('p')
+  assert.equal(await w.locator('#fps').isVisible(), false)
   assert.equal(await w.evaluate(() => localStorage.getItem('trace')), previousPreference)
   const canvas = w.locator('canvas')
   const sz = await canvas.boundingBox()

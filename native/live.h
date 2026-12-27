@@ -129,7 +129,9 @@ static void press_key(unsigned key,int down){
         return;
     }
     if(key==VK_F11){go(FULLSCREEN);return;}
-    if(key==VK_F3){show_fps^=1;input.dirty=1;return;}
+    if(key==VK_F3 || (key=='P' && !input.key[VK_CONTROL] && !input.key[VK_MENU])){
+        show_fps^=1;input.dirty=1;return;
+    }
     if(key==VK_ESCAPE){
         if(play.phase==FINISHED)go(HOME_SCREEN);
         else go(panel?RESUME:OPTIONS);

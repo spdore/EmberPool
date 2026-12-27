@@ -194,7 +194,10 @@ static void test_input(void){
     test_frame();test_frame();test_draw(.014,L"small");
     EXPECT(screen_w==1197 && gpu_h==723*(int)samples && !dirty_resize);
     window_proc(window,WM_SIZE,SIZE_RESTORED,MAKELPARAM(w,h));
-    test_frame();test_key(VK_F3);test_frame();EXPECT(show_fps && gpu_w==w*(int)samples);
+    test_frame();press_key('P',1);press_key('P',1);test_frame();
+    EXPECT(show_fps && gpu_w==w*(int)samples);
+    press_key('P',0);test_key('P');test_frame();EXPECT(!show_fps);
+    test_key(VK_F3);test_frame();EXPECT(show_fps);
     input.active=0;
     log_line("Input tests passed: %u checks",checks);
 }

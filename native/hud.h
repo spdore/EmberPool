@@ -238,7 +238,7 @@ static void settings_screen(void){
         {L"WASD  /  Q E  /  X",L"调整击球点、杆角或重置杆法"},
         {L"空格  /  Enter",L"按住蓄力并松开击球，或直接击球"},
         {L"1  2  3  4",L"选择绝技，再按一次取消"},
-        {L"Tab  /  F3  /  F11  /  Esc",L"隐藏界面、显示帧率、切换全屏或暂停"}
+        {L"Tab  /  P 或 F3  /  F11  /  Esc",L"隐藏界面、显示帧率、切换全屏或暂停"}
     };
     for(unsigned i=0;i<COUNT(help);i++){
         label(x+21,t+304.+i*32.,15.,GOLD,LEFT_TEXT,help[i][0]);

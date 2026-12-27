@@ -31,7 +31,7 @@ for (const name of actual) {
   if (sources.includes(name))
     assert.doesNotMatch(
       data.toString(),
-      /three-mesh-bvh|pathEngine|pathTracer|glossyReflection|traceResin|roomRay|KeyP\b|路径追踪|光线追踪/i,
+      /three-mesh-bvh|pathEngine|pathTracer|glossyReflection|traceResin|roomRay|路径追踪|光线追踪/i,
     )
 }
 const version = JSON.parse(asar.extractFile(archive, 'package.json')).version

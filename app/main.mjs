@@ -166,14 +166,6 @@ function fill(el) {
 }
 $('#volume').value = localStorage.vol ?? 65
 $('#guide').checked = localStorage.guide !== 'false'
-const lockAim=$('#lockAim')
-lockAim.checked=localStorage.lockAim==='true'
-lockAim.onchange=()=>{
-  localStorage.lockAim=lockAim.checked
-  if(!s)return
-  s.lockAim=lockAim.checked
-  s.anchorYaw=s.aim
-}
 const shotView = $('#shotView')
 const views = ['pull', 'stay', 'wide']
 shotView.value = views.includes(localStorage.shotView) ? localStorage.shotView : 'pull'
@@ -510,7 +502,7 @@ function start(mode) {
     high: 0,
     pull: 0.018,
     guide: $('#guide').checked,
-    lockAim: lockAim.checked,
+    lockAim: localStorage.lockAim==='true',
   }
   resetLens(s)
   $('#cam').classList.remove('active')
@@ -840,6 +832,20 @@ let fives = 0
 window.onkeydown = (e) => {
   if (!s || panel.open || net?.confirming) return
   let c = e.code
+  // The room lobby handles its own shortcuts. Keep the meter available there
+  // without capturing typing, IME composition or the browser print shortcut.
+  if (c === 'KeyP' || c === 'F3') {
+    if (e.ctrlKey || e.metaKey || e.altKey || e.isComposing ||
+        e.target.isContentEditable || e.target.matches?.('input:not([type=range]):not([type=checkbox]), textarea, select')) return
+    e.preventDefault()
+    if (!e.repeat) {
+      meter.hidden = !meter.hidden
+      meter.textContent = '–'
+      meterStart = 0
+      fives = 0
+    }
+    return
+  }
   if (net && s.phase === 'menu') {
     if (c === 'Escape' && !e.repeat) pause()
     return
@@ -850,15 +856,6 @@ window.onkeydown = (e) => {
       s.paths = !s.paths
       fives = 0
     }
-  }
-  if (c === 'F3') {
-    e.preventDefault()
-    if (!e.repeat) {
-      meter.hidden = !meter.hidden
-      meter.textContent = '–'
-      meterStart = 0
-    }
-    return
   }
   if (s.phase === 'menu' && c === 'Enter' && document.activeElement === document.body) {
     e.preventDefault()
@@ -900,8 +897,9 @@ window.onkeydown = (e) => {
   if(/^(Digit|Numpad)[1-4]$/.test(c))choose(+c.at(-1))
   if (c === 'KeyF') selectMode(!s.fine)
   if (c === 'KeyL' && !e.ctrlKey && !e.altKey && !e.metaKey) {
-    lockAim.checked=!lockAim.checked
-    lockAim.onchange()
+    s.lockAim=!s.lockAim
+    localStorage.lockAim=s.lockAim
+    s.anchorYaw=s.aim
     $('#toast').textContent=s.lockAim?'瞄准机位已锁定 · 右键仍可环视':'镜头跟随瞄准方向'
     $('#toast').hidden=false
     noticeUntil=s.time+1.5
