@@ -1052,3 +1052,51 @@ dd {
   #skills {zoom:.8;top:104px}
   #skillInfo {font-size:14px}
 }
+/* Music is optional and stays within the existing desktop settings panel. */
+#pausemenu {
+  zoom: min(var(--scale), calc(100vh / 858px));
+}
+#pausemenu .row, #pausemenu summary, #pausemenu .back, #pausemenu #quit {
+  padding: 12px 10px;
+  font-size: 22px;
+}
+#jazz {
+  padding: 5px 4px 12px;
+  border-bottom: 1px solid #e6bd6b4d;
+}
+#jazz div {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 3px;
+  background: #021311b3;
+  border-block: 1px solid #bf985366;
+}
+#jazz button {
+  width: 32px;
+  font: 28px/1 Georgia;
+  color: #ffe39f;
+  letter-spacing: 0;
+  padding: 6px 0;
+}
+#jazz #muteMusic {
+  width: 52px;
+  font: bold 17px KaiTi;
+}
+#jazz #song {
+  flex: 1;
+  min-width: 0;
+  width: 0;
+  letter-spacing: .04em;
+  font: 17px/1.6 "Microsoft YaHei UI", sans-serif;
+  text-align: center;
+  background: #0c2420;
+  color: #fff7df;
+  border: 1px solid #ad9059;
+  padding: 4px;
+  cursor: pointer;
+}
+#jazz option, #jazz optgroup {
+  color:#ffe2aa;
+  background:#0c2420;
+}

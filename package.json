@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "node --test work/rules.mjs work/precision.mjs work/clarity.mjs work/camera.mjs work/geometry.mjs work/skills.mjs && node work/play.mjs",
+    "test": "node --test work/rules.mjs work/precision.mjs work/clarity.mjs work/camera.mjs work/geometry.mjs work/skills.mjs work/music.mjs && node work/play.mjs",
     "build": "esbuild app/main.mjs --bundle --minify --outfile=app/bundle.js && esbuild app/opponent.mjs --bundle --minify --outfile=app/opponent.js",
     "start": "npm run build && electron app",
     "preview": "node work/rehearsal.cjs && electron app --preview",

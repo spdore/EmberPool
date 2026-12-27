@@ -40,6 +40,12 @@ async function open() {
       }
     }
     window.rates = []
+    window.scheduledNotes = 0
+    const original = OscillatorNode.prototype.start
+    OscillatorNode.prototype.start = function (...args) {
+      window.scheduledNotes++
+      return original.apply(this, args)
+    }
     const start = AudioBufferSourceNode.prototype.start
     AudioBufferSourceNode.prototype.start = function (...args) {
       window.rates.push(this.buffer?.sampleRate)
@@ -97,12 +103,26 @@ try {
   assert.ok(await a.evaluate(() => window.rates.includes(48000)))
   console.log('AI break')
   await a.click('#gear')
-  await a.waitForFunction(() => window.testMusic.currentTime > 0)
+  await a.waitForFunction(() => window.scheduledNotes > 0)
+  assert.equal(await a.locator('#song option').count(), 27)
+  assert.ok(await a.evaluate(() => !window.testMusic.hasAttribute('src')))
   await a.waitForTimeout(450)
   await a.screenshot({ path: 'online/mixer.jpg' })
   assert.equal(await a.locator('#jazz a').count(), 0)
   await a.click('#creditsOpen')
   await a.click('#credits button')
+  await a.click('#prevSong')
+  assert.equal(await a.locator('#song').inputValue(),'23')
+  await a.click('#nextSong')
+  assert.equal(await a.locator('#song').inputValue(),'0')
+  await a.click('#muteMusic')
+  const notes = await a.evaluate(() => window.scheduledNotes)
+  await a.waitForTimeout(450)
+  assert.equal(await a.evaluate(() => window.scheduledNotes), notes)
+  await a.click('#muteMusic')
+  await a.waitForFunction(n => window.scheduledNotes > n, notes)
+  await a.selectOption('#song','24')
+  await a.waitForFunction(() => window.testMusic.currentTime > 0)
   await a.click('#muteMusic')
   assert.ok(await a.evaluate(() => window.testMusic.paused))
   await a.click('#muteMusic')
@@ -113,7 +133,9 @@ try {
       song,
     )
   }
-  console.log('music cycling & mute passed')
+  await a.selectOption('#song','2')
+  assert.ok(await a.evaluate(() => window.testMusic.paused))
+  console.log('24 synthesized tracks, recording selection, cycling & mute passed')
   await a.click('#settings .back')
   await a.click('#stay')
   assert.equal(await a.locator('#settings').isVisible(), true)

@@ -63,7 +63,7 @@ function audio() {
   volume.gain.value = +$('#volume').value / 100
   let comp = ac.createDynamicsCompressor()
   volume.connect(comp).connect(ac.destination)
-  if (typeof IMPACTS !== 'undefined') music.attach(ac)
+  music.attach(ac)
   let rev = ac.createConvolver(),
     ir = ac.createBuffer(2, ac.sampleRate * 0.5, ac.sampleRate)
   for (let k = 0; k < 2; k++) {
@@ -199,7 +199,7 @@ $('#full').onchange = (e) => window.desktop.full(e.target.checked)
 window.desktop?.onFull((v) => ($('#full').checked = v))
 $('#quit').onclick = () => window.desktop.quit()
 fill($('#volume'))
-if (typeof IMPACTS !== 'undefined') music = setupMusic(audio, fill)
+music = setupMusic(audio, fill)
 let arrowAge = 0
 const fineMode = () => s.fine || keys.has('ShiftLeft') || keys.has('ShiftRight')
 function showMode() {
@@ -294,7 +294,7 @@ function resetInput() {
   }
 }
 function clickSound(soft = false) {
-  if (!ac || ac.state !== 'running' || music) return
+  if (!ac || ac.state !== 'running' || typeof IMPACTS !== 'undefined') return
   const src = ac.createBufferSource(),
     gain = ac.createGain()
   src.buffer = fx[soft ? 'rail' : 'cue']
