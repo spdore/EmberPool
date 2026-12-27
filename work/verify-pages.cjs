@@ -62,7 +62,7 @@ function check(){
         max=Math.max(max,Math.abs(a[i]-b[i]))
         first??={x:(i>>2)%width,y:height-1-Math.floor((i>>2)/width),actual:a[i],expected:b[i]}
       }
-      report.rows.push({mode,key,hits,changed,max,first,peak:stats.peakPages,overflow:stats.overflow})
+      report.rows.push({mode,key,hits,changed,max,first,peak:stats.peakPages,overflow:stats.overflow,bytes:stats.bytes})
       g.b[0].x=oldX
       g.b[1].off=false
       g.b[1].view.drop=0
@@ -91,6 +91,8 @@ module.exports=async({win,w,wait})=>{
   fs.appendFileSync('work/test.log',JSON.stringify({width,height,checks:data.rows.length,hits,bytes:data.stats.bytes,changed})+'\n')
   assert.deepEqual([data.width,data.height],[width,height])
   assert.deepEqual(changed,[])
-  assert(data.stats.bytes>0 && data.stats.bytes<=108*1024*1024)
+  assert(data.stats.bytes>0 && data.stats.bytes<=108*1024*1024+width*height*4)
+  assert(data.rows[0].bytes<=48*1024*1024+width*height*4)
+  assert(data.stats.grows<=1)
   assert(data.rows.every(r=>r.hits>0||r.key==='zoom'))
 }

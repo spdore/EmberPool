@@ -54,8 +54,9 @@ export function pageLayout(width,height,side=3072){
 }
 
 export function pageCache(gl,width,height,hdr,z,program,stats){
-  const layout=pageLayout(width,height)
-  const {side,vertices,copies}=layout
+  // The normal 4K rack needs fewer than 200 tiles. Grow once, only
+  // when a close-up, chalk or a long shot path needs more than 256.
+  let layout=pageLayout(width,height,2048),bytes=0
   let fbo,color,depth,vao,buf,valid=false,failed=false
   function release(){
     if(fbo)gl.deleteFramebuffer(fbo)
@@ -65,20 +66,22 @@ export function pageCache(gl,width,height,hdr,z,program,stats){
     if(buf)gl.deleteBuffer(buf)
     fbo=color=depth=vao=buf=null
     valid=false
-    stats.bytes=0
+    stats.bytes-=bytes
+    bytes=0
   }
   function texture(unit,format,attachment){
     const target=gl.TEXTURE_2D,resource=gl.createTexture()
     if(!resource)return null
     gl.activeTexture(gl.TEXTURE0+unit)
     gl.bindTexture(target,resource)
-    gl.texStorage2D(target,1,format,side,side)
+    gl.texStorage2D(target,1,format,layout.side,layout.side)
     gl.texParameteri(target,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
     gl.texParameteri(target,gl.TEXTURE_MAG_FILTER,gl.NEAREST)
     gl.framebufferTexture2D(gl.FRAMEBUFFER,attachment,target,resource,0)
     return resource
   }
   function allocate(output){
+    const {side,vertices}=layout
     fbo=gl.createFramebuffer()
     if(!fbo)return false
     gl.bindFramebuffer(gl.FRAMEBUFFER,fbo)
@@ -100,7 +103,8 @@ export function pageCache(gl,width,height,hdr,z,program,stats){
       gl.vertexAttribDivisor(i,1)
     }
     gl.bindVertexArray(null)
-    stats.bytes=side*side*(hdr?12:8)
+    bytes=side*side*(hdr?12:8)
+    stats.bytes+=bytes
     return true
   }
   function restore(){
@@ -110,7 +114,7 @@ export function pageCache(gl,width,height,hdr,z,program,stats){
       gl.useProgram(program)
       gl.bindVertexArray(vao)
       gl.bindBuffer(gl.ARRAY_BUFFER,buf)
-      gl.bufferSubData(gl.ARRAY_BUFFER,0,vertices,0,layout.count*6)
+      gl.bufferSubData(gl.ARRAY_BUFFER,0,layout.vertices,0,layout.count*6)
       gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,layout.count)
       gl.depthFunc(gl.LESS)
     }
@@ -120,6 +124,7 @@ export function pageCache(gl,width,height,hdr,z,program,stats){
   }
   function save(output){
     if(layout.loads){
+      const {copies}=layout
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,fbo)
       const mask=gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT
       for(let i=0;i<layout.loads*6;i+=6){
@@ -142,7 +147,16 @@ export function pageCache(gl,width,height,hdr,z,program,stats){
     }
     if(moving?.pulse)area.effect(moving.pulse)
     if(moving?.chalk)area.box(0,0,.31*width+3,.60*height+3)
-    if(!layout.plan(area)){stats.overflow++;return false}
+    if(!layout.plan(area)){
+      if(layout.side===3072){stats.overflow++;return false}
+      const larger=pageLayout(width,height)
+      if(!larger.plan(area)){stats.overflow++;return false}
+      // The previous frame was restored in full before prepare(). Every
+      // tile in the larger atlas can now be taken from the live surface.
+      release()
+      layout=larger
+      stats.grows++
+    }
     stats.peakPages=Math.max(stats.peakPages,layout.count)
     if(!fbo && !allocate(output)){
       failed=true
@@ -152,5 +166,5 @@ export function pageCache(gl,width,height,hdr,z,program,stats){
     return true
   }
   function reset(){valid=false;layout.forget()}
-  return {release,save,restore,prepare,reset,get valid(){return valid}}
+  return {release,save,restore,prepare,reset,get valid(){return valid},get failed(){return failed}}
 }

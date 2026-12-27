@@ -318,6 +318,67 @@ test('4K static frames resolve the existing colour without a second framebuffer'
   assert.equal(cache.stats.bytes,0)
   assert.equal(cache.stats.captures,0)
 })
+test('4K reuses the small atlas, grows once and releases display and page resources on resize',()=>{
+  for(const fail of ['none','atlas','display']){
+    const active=new Set(),create=()=>{
+      const id={}
+      active.add(id)
+      return id
+    }
+    const remove=id=>{if(id)assert.ok(active.delete(id))}
+    let allocated=0
+    const seen=[]
+    const gl=new Proxy({
+      canvas:{width:3840,height:2160},
+      DEPTH_COMPONENT32F:1,FRAMEBUFFER_COMPLETE:2,
+      createFramebuffer:create,createVertexArray:create,createBuffer:create,
+      createTexture:()=>fail==='atlas' && ++allocated===3?null:create(),
+      createRenderbuffer:()=>fail==='display'?null:create(),
+      deleteTexture:remove,deleteVertexArray:remove,deleteBuffer:remove,
+      deleteRenderbuffer:remove,deleteFramebuffer:remove,
+      checkFramebufferStatus:()=>2,useProgram:p=>seen.push(p)
+    },{get:(o,k)=>o[k]??(()=>{})})
+    const cache=background(gl,'restore','color')
+    const table={},view=new Float32Array(frameFloats)
+    writeCamera(view,projection([0,2,0],[0,-1,0],[0,0,-1],1,2,true))
+    view[25]=4
+    const draw=(motion,paths=null)=>{
+      const reused=cache.begin(view,table,null,null,paths,motion)
+      if(!reused)cache.save(null)
+      cache.present('full','partial',3840,2160)
+      return reused
+    }
+    const small={pulse:[0,0,1,-1]},large={chalk:true}
+    const display=fail==='display'?0:3840*2160*4
+    cache.resize(7680,4320,true,1)
+    const base=active.size
+    assert.equal(draw(small),false)
+    assert.equal(draw(small),false)
+    assert.equal(cache.stats.bytes,48*1048576+display)
+    assert.equal(draw(small),true)
+    assert.equal(seen.at(-1),display?'partial':'full')
+    assert.equal(draw(large),true)
+    assert.equal(cache.stats.grows,1)
+    if(fail==='atlas'){
+      assert.equal(cache.stats.bytes,0)
+      assert.equal(active.size,base)
+      assert.equal(draw(small),false)
+      assert.equal(seen.at(-1),'full')
+    }else{
+      assert.equal(cache.stats.bytes,108*1048576+display)
+      assert.equal(draw(large),true)
+      const paths={main:{instances:513,values:new Float32Array(4104)},top:{instances:0}}
+      assert.equal(draw(small,paths),true)
+      assert.equal(cache.stats.overflow,1)
+      assert.equal(seen.at(-1),'full')
+      assert.equal(draw(small),false)
+      assert.equal(draw(small),true)
+    }
+    cache.resize(800,600,true,1)
+    assert.equal(cache.stats.bytes,0)
+    assert.equal(active.size,base)
+  }
+})
 test('one output pixel per physical pixel at fractional Windows scaling', () => {
   const { w, h, samples } = frameSize(1706.671875, 897.328125, 1.5, 16384)
   assert.deepEqual([w, h, w * samples, h * samples], [2560, 1346, 5120, 2692])

@@ -44,12 +44,12 @@ export function background(gl,restore,colorPass) {
   gl.vertexAttribDivisor(0,1)
   gl.bindVertexArray(null)
   let fbo,color,depth,width,height,hdr,damage,prior,age=0,cacheable,depthFormat,textureCache
-  let resolved,image,repeated=false,bodies=false,depthDirty=false
+  let resolved,image,displayTried,repeated=false,bodies=false,depthDirty=false
   let patch,baseColor,baseDepth,side,boxes
   let pages
   let lastMain,lastTop,hadCue,animated
   const pose=new Float32Array(frameFloats),model=new Float32Array(16)
-  const stats={hits:0,captures:0,repeats:0,bytes:0,enabled:true,saved:0,restored:0,peakPages:0,overflow:0}
+  const stats={hits:0,captures:0,repeats:0,bytes:0,enabled:true,saved:0,restored:0,peakPages:0,overflow:0,grows:0}
   function freePatch(){
     if(patch){
       gl.deleteFramebuffer(patch)
@@ -73,12 +73,16 @@ export function background(gl,restore,colorPass) {
         gl.deleteRenderbuffer(depth)
       }
       fbo=color=depth=null
-      if(resolved){
-        gl.deleteFramebuffer(resolved)
-        gl.deleteRenderbuffer(image)
-        resolved=image=null
-      }
     }
+    freeDisplay()
+  }
+  function freeDisplay(){
+    if(resolved){
+      gl.deleteFramebuffer(resolved)
+      gl.deleteRenderbuffer(image)
+      resolved=image=null
+    }
+    displayTried=false
   }
   function resize(w,h,floating,z=gl.DEPTH_COMPONENT24) {
     release()
@@ -101,6 +105,7 @@ export function background(gl,restore,colorPass) {
   }
   function storage(format,attachment,w=width,h=height){
     const buffer=gl.createRenderbuffer()
+    if(!buffer)return null
     gl.bindRenderbuffer(gl.RENDERBUFFER,buffer)
     gl.renderbufferStorage(gl.RENDERBUFFER,format,w,h)
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER,attachment,gl.RENDERBUFFER,buffer)
@@ -134,18 +139,23 @@ export function background(gl,restore,colorPass) {
       depth=storage(depthFormat,gl.DEPTH_ATTACHMENT)
     }
     cacheable=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE
-    gl.bindBuffer(gl.ARRAY_BUFFER,buf)
-    gl.bufferData(gl.ARRAY_BUFFER,damage.spans.byteLength,gl.STREAM_DRAW)
     if(!cacheable){release();return}
     stats.bytes=width*height*(hdr?12:8)
+    allocateDisplay()
+  }
+  function allocateDisplay(){
+    displayTried=true
+    gl.bindBuffer(gl.ARRAY_BUFFER,buf)
+    gl.bufferData(gl.ARRAY_BUFFER,damage.spans.byteLength,gl.STREAM_DRAW)
     // Keep the fully resolved colour at display resolution only. The
     // browser's default framebuffer need not survive a presentation.
-    // Cap this optional allocation at 16 MiB even on the 1x fallback.
-    if(gl.canvas.width*gl.canvas.height>4194304)return
+    // Even the largest paged atlas plus display stays below 144 MiB.
+    if(gl.canvas.width*gl.canvas.height>(pages?9000000:4194304))return
     resolved=gl.createFramebuffer()
+    if(!resolved)return
     gl.bindFramebuffer(gl.FRAMEBUFFER,resolved)
     image=storage(gl.RGBA8,gl.COLOR_ATTACHMENT0,gl.canvas.width,gl.canvas.height)
-    if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE){
+    if(image && gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE){
       stats.bytes+=gl.canvas.width*gl.canvas.height*4
     }else{
       gl.deleteFramebuffer(resolved)
@@ -246,12 +256,19 @@ export function background(gl,restore,colorPass) {
     lastTop=top
     animated=moving
     if(pages){
-      damage.start(view)
+      damage.start(view,pages.valid)
       if(!same){pages.reset();return false}
       const clean=pages.restore()
       if(pages.prepare(output,damage,view,cue,paths,moving)){
         age=clean?2:1
         if(clean)pages.save(output)
+        if(!displayTried){
+          allocateDisplay()
+          gl.bindFramebuffer(gl.FRAMEBUFFER,output)
+        }
+      }else if(pages.failed && resolved){
+        freeDisplay()
+        stats.bytes=0
       }
       return clean
     }
