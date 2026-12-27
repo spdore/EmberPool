@@ -11,6 +11,7 @@ typedef struct {
     D3D12_BOX box;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT at;
 } UnderBall;
+#define SPILL_CAP (3u<<20)
 static struct {
     Image color,depth;
     TileMask mask,shown[BACKBUFFERS],shadow;
@@ -18,6 +19,8 @@ static struct {
     TileRect ball[22];
     UnderBall under[22*16];
     unsigned saved,restored;
+    Resource *spill;
+    unsigned split,spare;
     size_t patch_bytes;
     uint64_t ceiling;
     int skip_underlay;
@@ -42,12 +45,19 @@ static int cache_fits(uint64_t samples_needed){
             uint64_t free_bytes=info.CurrentUsage<info.Budget?info.Budget-info.CurrentUsage:0;
             log_line("Local budget %llu MiB, available %llu MiB, snapshot %.1f MiB",
                      info.Budget>>20,free_bytes>>20,need/1048576.);
-            return need<=info.Budget/4 && need+(128u<<20)<=free_bytes;
+            if(need>info.Budget/4 || need+(128u<<20)>free_bytes)return 0;
+            uint64_t spare=free_bytes-need-(128u<<20);
+            if(spare>info.Budget/4-need)spare=info.Budget/4-need;
+            if(spare>cache.ceiling-need)spare=cache.ceiling-need;
+            cache.spare=spare>=SPILL_CAP?SPILL_CAP:(unsigned)spare&~65535u;
+            return 1;
         }
     }
     return samples_needed<=18000000;
 }
 static void free_cache(void){
+    RELEASE(cache.spill);
+    cache.spare=0;
     RELEASE(cache.color.r);RELEASE(cache.depth.r);
 }
 static void reset_cache(int w,int h){
@@ -179,7 +189,8 @@ static void refresh_balls(void){
     gpu_data[34]=(float)keep;
 }
 // Keep an exact copy of the bare pixels hidden by the balls in the unused
-// tail of the geometry buffer. This costs no additional GPU allocation.
+// tail of the geometry buffer. Only a close-up that exhausts the tail
+// can request extra storage, subject to the same local-memory budget.
 // Depth is always copied as a whole surface, before rasterizing the balls.
 typedef struct {V3 centre;double r;} ProjectedBall;
 static Region sphere_extent(ProjectedBall ball){
@@ -245,7 +256,27 @@ static unsigned pack_underlay(int bands){
         }
     }
     cache.patch_bytes=offset-static_len;
-    return offset<=static_size?count:0;
+    cache.split=count;
+    if(offset<=static_size)return count;
+    if(!bands || !cache.spare || offset>static_size+cache.spare)return 0;
+    // Each footprint belongs to exactly one resource. Rebase the first
+    // straddling band and all subsequent copies onto a 512-byte boundary.
+    for(unsigned i=0;i<count;i++){
+        const D3D12_PLACED_SUBRESOURCE_FOOTPRINT *p=&cache.under[i].at;
+        if(p->Offset+(size_t)p->Footprint.RowPitch*p->Footprint.Height<=static_size)continue;
+        const size_t base=p->Offset;
+        if(offset-base>cache.spare)return 0;
+        if(!cache.spill){
+            D3D12_RESOURCE_DESC d={.Dimension=D3D12_RESOURCE_DIMENSION_BUFFER,.Width=cache.spare,
+                .Height=1,.DepthOrArraySize=1,.MipLevels=1,.SampleDesc={1,0},.Layout=D3D12_TEXTURE_LAYOUT_ROW_MAJOR};
+            cache.spill=allocate_memory(D3D12_HEAP_TYPE_DEFAULT,&d,MESH_READ,NULL,1);
+            if(!cache.spill){cache.spare=0;return 0;}
+        }
+        cache.split=i;
+        for(;i<count;i++)cache.under[i].at.Offset-=base;
+        return count;
+    }
+    return 0;
 }
 static unsigned plan_underlay(void){
     cache.patch_bytes=0;
@@ -255,16 +286,19 @@ static unsigned plan_underlay(void){
 }
 static void transfer_underlay(int save){
     State state=save?COPY_IN:COPY_OUT;
-    change(static_geom,MESH_READ,state);
+    if(cache.split)change(static_geom,MESH_READ,state);
+    if(cache.saved>cache.split)change(cache.spill,MESH_READ,state);
     D3D12_TEXTURE_COPY_LOCATION image={.pResource=save?scene_color.r:cache.color.r,.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
     D3D12_TEXTURE_COPY_LOCATION patch={.pResource=static_geom,.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
     for(unsigned i=0;i<cache.saved;i++){
         const UnderBall *q=cache.under+i;
+        if(i==cache.split)patch.pResource=cache.spill;
         patch.PlacedFootprint=q->at;
         if(save)CMD(CopyTextureRegion,&patch,0,0,0,&image,&q->box);
         else CMD(CopyTextureRegion,&image,q->box.left,q->box.top,0,&patch,NULL);
     }
-    change(static_geom,state,MESH_READ);
+    if(cache.saved>cache.split)change(cache.spill,state,MESH_READ);
+    if(cache.split)change(static_geom,state,MESH_READ);
 }
 static void backup_tiles(void){
     locate_balls();

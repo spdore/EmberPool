@@ -23,7 +23,8 @@ static void replay_stroke(unsigned i,int sn){
     if(!view && step==5){play.game.chalk=.5;go(CHALK_UP);}
     if(!sn && view==1 && step==9)go(SKILL_ONE);
     if(step==22){
-        log_line("Underlay view %u: %zu of %zu bytes, %u regions",view,cache.patch_bytes,static_size-static_len,cache.saved);
+        log_line("Underlay view %u: %zu of %zu bytes, %u regions, %u extra bytes",
+            view,cache.patch_bytes,static_size-static_len,cache.saved,cache.spill?cache.spare:0);
         fire();
     }
     next_local(step<22?.08:.037);

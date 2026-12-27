@@ -53,12 +53,24 @@ for(const size of sizes)for(const mode of modes){
     if(!reference && w*h*48>Number(budget)*1048576)assert(unavailable,'Ignoring the simulated cap')
     if(unavailable)assert.equal(Number(hits),0)
     if(strokes && !reference && !unavailable && w<=2560 && h<=1440)assert.ok(restored>0)
-    return {hashes,hits:Number(hits),restored,unavailable}
+    let extraBytes=0
+    if(strokes){
+      const usage=[...log.matchAll(/Underlay view (\d+): (\d+) of (\d+) bytes, (\d+) regions, (\d+) extra bytes/g)]
+      for(const [,view,needed,base,regions,extra] of usage){
+        assert.ok(+extra<=3*1048576 && +extra%65536===0)
+        if(+regions)assert.ok(+needed<=+base + +extra,'Incomplete underlay in view '+view)
+        extraBytes=Math.max(extraBytes,+extra)
+      }
+      if(extraBytes && budget!==undefined)assert(w*h*48+extraBytes<=Number(budget)*1048576)
+      if(reference || unavailable || (w<=2560 && h<=1440))assert.equal(extraBytes,0)
+    }
+    return {hashes,hits:Number(hits),restored,unavailable,extraBytes}
   }
   const a=capture(true),b=capture(false)
   assert.equal(a.hashes.length,b.hashes.length)
   const errors=a.hashes.map((x,i)=>x===b.hashes[i]?-1:i).filter(x=>x!==-1)
   const run={size,mode,frames:a.hashes.length,reused:b.hits,restored:b.restored,errors}
+  if(strokes)run.extraBytes=b.extraBytes
   if(b.unavailable)run.fallback=true
   else if(w*h*4<=36000000)assert(run.reused>100)
   if(errors.length&&!bad){
