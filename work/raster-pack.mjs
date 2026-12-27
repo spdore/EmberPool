@@ -75,14 +75,24 @@ function normalize(counts){
 function encode(plane,width,threshold){
   const rows=Array.from({length:63},()=>new Uint32Array(256))
   const tokens=new Uint16Array(plane.length),raw=Buffer.alloc(plane.length)
-  let n=0,m=0
+  let n=0,m=0,leftEnd=0,aboveEnd=0
   for(let i=0;i<plane.length;){
     const a=i?plane[i-1]:0,b=i>=width?plane[i-width]:a
     const c=i>width?plane[i-width-1]:a,d=i>=width?plane[i-width+1]:a
     const key=levels[a-c+255]*25+levels[b-c+255]*5+levels[d-b+255]
     let x=0,y=0,token
-    if(i && plane[i]===a)while(i+x<plane.length&&plane[i+x]===a)x++
-    if(i>=width && plane[i]===b)while(i+y<plane.length&&plane[i+y]===plane[i+y-width])y++
+    // Reuse verified suffixes of runs shorter than the candidate threshold.
+    // Each lookahead now scans the plane at most once per direction.
+    if(i && plane[i]===a){
+      leftEnd=max(leftEnd,i+1)
+      while(leftEnd<plane.length&&plane[leftEnd]===a)leftEnd++
+      x=leftEnd-i
+    }
+    if(i>=width && plane[i]===b){
+      aboveEnd=max(aboveEnd,i+1)
+      while(aboveEnd<plane.length&&plane[aboveEnd]===plane[aboveEnd-width])aboveEnd++
+      y=aboveEnd-i
+    }
     const length=max(x,y)
     if(length>=threshold){
       token=(y>x?192:128)+min(62,length-threshold)
@@ -118,7 +128,7 @@ function encode(plane,width,threshold){
   head.writeUInt32LE(state,10)
   return Buffer.concat([head,map,...tables.map(t=>t.header),coded.subarray(at),raw.subarray(0,m)])
 }
-export function packPixels({width,height,data},thresholds=[4,56]){
+export function packPixels({width,height,data},thresholds=[4,56,255]){
   assert(Number.isInteger(width)&&Number.isInteger(height))
   assert(width>=2&&height>=1&&width<=8192&&height<=8192&&width*height<=8388608&&data.length===4*width*height)
   assert(thresholds.length && thresholds.every(t=>Number.isInteger(t)&&t>=3&&t<=255))
