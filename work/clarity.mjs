@@ -4,6 +4,7 @@ import { frameSize, filterTexture } from '../app/clarity.mjs'
 import { chalkBounds } from '../app/chalk.mjs'
 import { background, coverage } from '../app/engine/retained.mjs'
 import { underlay } from '../app/engine/underlay.mjs'
+import { pageLayout,pageSize } from '../app/engine/pages.mjs'
 import { frameFloats } from '../app/engine/gpu.mjs'
 import { projection, writeCamera } from '../app/engine/camera.mjs'
 
@@ -228,6 +229,62 @@ test('4K coverage is four samples per output pixel', () => {
   const { w, h, samples } = frameSize(3840, 2160, 1, 8192)
   assert.deepEqual([w * samples, h * samples], [7680, 4320])
 })
+test('sparse 4K pages keep every sample, reuse slots and rebuild safely at capacity',()=>{
+  const w=7678,h=4318,s=pageSize,nx=Math.ceil(w/s),ny=Math.ceil(h/s)
+  const size=s*6,plan=pageLayout(w,h,size),mask=coverage(w,h,s)
+  const cache=new Map()
+  const view=new Float32Array(frameFloats)
+  let seed=643
+  function paint(x,y){mask.box(x*s+10,y*s+10,x*s+16,y*s+16)}
+  function sample(allow=true){
+    const need=new Set()
+    mask.regions((x,y,r,t)=>{
+      for(let v=y;v<t;v+=s)for(let u=x;u<r;u+=s)need.add(v*w+u)
+    })
+    assert.equal(plan.plan(mask),allow)
+    if(!allow){
+      assert.equal(plan.count,0)
+      assert.equal(plan.loads,0)
+      return
+    }
+    assert.equal(plan.count,need.size)
+    for(let i=0;i<plan.loads*6;i+=6){
+      const [x,y,r,t,a,b]=plan.copies.subarray(i,i+6)
+      assert(x>=0 && r<=w && y>=0 && t<=h && a>=0 && b>=0 && a+r-x<=size && b+t-y<=size)
+      for(let q=x;q<r;q+=s)cache.set(b*size+a+q-x,y*w+q)
+    }
+    for(let i=0;i<plan.count*6;i+=6){
+      const [l,b,r,t,dx,dy]=plan.vertices.subarray(i,i+6)
+      const x=Math.round((l+1)*w/2),y=Math.round((b+1)*h/2)
+      assert(need.delete(y*w+x))
+      assert.equal(Math.round((r+1)*w/2),Math.min(w,x+s))
+      assert.equal(Math.round((t+1)*h/2),Math.min(h,y+s))
+      assert.equal(cache.get((y+dy)*size+x+dx),y*w+x)
+    }
+    assert.equal(need.size,0)
+  }
+  mask.start(view)
+  for(let i=0;i<6;i++)paint(i,0)
+  sample()
+  assert.equal(plan.loads,1)
+  sample()
+  assert.equal(plan.loads,0)
+  mask.all()
+  sample(false)
+  for(let round=0;round<300;round++){
+    mask.start(view)
+    paint(nx-1,ny-1)
+    for(let i=0;i<round%36;i++){
+      seed=Math.imul(1664525,seed)+1013904223|0
+      paint((seed>>>16)%nx,(seed&65535)%ny)
+    }
+    sample()
+    sample()
+    assert.equal(plan.loads,0)
+    if(round%7===0){plan.forget();cache.clear()}
+  }
+})
+
 test('4K static frames resolve the existing colour without a second framebuffer',()=>{
   const noop=()=>{}
   const passes=[]

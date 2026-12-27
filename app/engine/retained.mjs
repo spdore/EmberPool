@@ -1,5 +1,6 @@
 import { coverage } from './coverage.mjs'
 import { underlay } from './underlay.mjs'
+import { pageCache,pageSize } from './pages.mjs'
 import { frameFloats } from './gpu.mjs'
 export { coverage }
 
@@ -7,17 +8,21 @@ export { coverage }
 // A damaged tile restores colour AND depth, including coverage at pocket lips.
 export const tileVertex=`
 layout(location=0)in vec4 region;
+layout(location=1)in vec2 pageOffset;
+flat out ivec2 offsetPixels;
 void main(){
   vec2 xy=vec2(gl_VertexID&1,gl_VertexID>>1);
+  offsetPixels=ivec2(pageOffset);
   gl_Position=vec4(mix(region.xy,region.zw,xy),0.,1.);
 }`
 // Keep D32F throughout. Converting D24 to a normalized texture value and
 // back can break the EQUAL test for the cue shadow on the felt.
 export const restoreTile=`
 uniform sampler2D cleanColor,cleanDepth;
+flat in ivec2 offsetPixels;
 out vec4 pixel;
 void main(){
-  ivec2 at=ivec2(gl_FragCoord.xy);
+  ivec2 at=ivec2(gl_FragCoord.xy)+offsetPixels;
   pixel=texelFetch(cleanColor,at,0);
   gl_FragDepth=texelFetch(cleanDepth,at,0).r;
 }`
@@ -41,9 +46,10 @@ export function background(gl,restore,colorPass) {
   let fbo,color,depth,width,height,hdr,damage,prior,age=0,cacheable,depthFormat,textureCache
   let resolved,image,repeated=false,bodies=false,depthDirty=false
   let patch,baseColor,baseDepth,side,boxes
+  let pages
   let lastMain,lastTop,hadCue,animated
   const pose=new Float32Array(frameFloats),model=new Float32Array(16)
-  const stats={hits:0,captures:0,repeats:0,bytes:0,enabled:true,saved:0,restored:0}
+  const stats={hits:0,captures:0,repeats:0,bytes:0,enabled:true,saved:0,restored:0,peakPages:0,overflow:0}
   function freePatch(){
     if(patch){
       gl.deleteFramebuffer(patch)
@@ -54,6 +60,8 @@ export function background(gl,restore,colorPass) {
     boxes=null
   }
   function release(){
+    pages?.release()
+    pages=null
     freePatch()
     if(fbo) {
       gl.deleteFramebuffer(fbo)
@@ -76,17 +84,20 @@ export function background(gl,restore,colorPass) {
     release()
     prior=null
     age=0
+    bodies=false
     width=w
     height=h
     hdr=floating
     depthFormat=z
     textureCache=!!restore && z===gl.DEPTH_COMPONENT32F
-    damage=coverage(w,h,textureCache?64:96)
     // At most 704² samples including depth, just under 5.7 MiB.
     side=min(704,Math.max(192,32*Math.ceil(Math.sqrt(w*h/18)/32)))
     stats.bytes=0
     // Avoid reserving another 380 MiB on large 4K displays.
     cacheable=w*h<=16777216
+    if(!cacheable && w*h<=36000000 && textureCache)
+      pages=pageCache(gl,w,h,hdr,z,restore,stats)
+    damage=coverage(w,h,pages?pageSize:textureCache?64:96)
   }
   function storage(format,attachment,w=width,h=height){
     const buffer=gl.createRenderbuffer()
@@ -199,12 +210,12 @@ export function background(gl,restore,colorPass) {
     // replace their arrays, including asynchronous shot previews. Effects
     // and chalk use separate time uniforms and always invalidate the image.
     const main=paths?.main.values,top=paths?.top.values
-    // At 4K a second full background is too large. Finish discards only
-    // depth, so we can resolve the existing HDR colour again at no extra
-    // storage cost. The first change still draws the entire scene.
+    // At 4K a stationary image needs no extra storage. When it changes,
+    // keep only the underlying samples touched by dynamic geometry.
     repeated=(cacheable?age===2:same) && !moving && !animated && hadCue===!!cue &&
       main===lastMain && top===lastTop && equal(view,pose,24) && (!cue || equal(cue,model))
     if(repeated){
+      if(pages?.valid)age=2
       stats.hits++
       stats.repeats++
       return true
@@ -234,6 +245,16 @@ export function background(gl,restore,colorPass) {
     lastMain=main
     lastTop=top
     animated=moving
+    if(pages){
+      damage.start(view)
+      if(!same){pages.reset();return false}
+      const clean=pages.restore()
+      if(pages.prepare(output,damage,view,cue,paths,moving)){
+        age=clean?2:1
+        if(clean)pages.save(output)
+      }
+      return clean
+    }
     if(age===1 && !fbo){
       allocate()
       gl.bindFramebuffer(gl.FRAMEBUFFER,output)
@@ -268,6 +289,7 @@ export function background(gl,restore,colorPass) {
   }
   function save(output){
     if(age!==1)return
+    if(pages)return pages.save(output)
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,fbo)
     copy(0,0,width,height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,output)

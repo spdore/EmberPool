@@ -42,6 +42,7 @@ module.exports = (win, app) => {
       if (process.env.VIEW_CHECK) return await require('./verify-views.cjs')({ win, w, wait, shot })
       if (process.env.DETAIL_CHECK) return await require('./verify-detail.cjs')({ win,w,shot,wait })
       if (process.env.RETAIN_CHECK) return await require('./verify-retained.cjs')({ win,w,shot,wait })
+      if (process.env.PAGED_CHECK) return await require('./verify-pages.cjs')({ win,w,wait })
       if (process.env.NATIVE_ART) {
         fs.mkdirSync('work/native/art',{recursive:true})
         for (const name of ['labels','artwork','numbers','scratches']) {

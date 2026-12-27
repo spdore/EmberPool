@@ -87,6 +87,13 @@ export function coverage(width,height,tile=96) {
   function include(i){
     rectangle(boxes[i],boxes[i+1],boxes[i+2],boxes[i+3])
   }
+  // On a clean surface the preceding locations have already been erased.
+  // No need to save those tiles again when the rack spreads out.
+  function coverRack(view){
+    locate(view)
+    for(let m=live;m;m&=m-1)include(4*(31-clz32(m&-m)))
+    if(view[25]!==4)shade()
+  }
   function affectedBalls(view,prior){
     if(!prior)return 0x3fffff
     for(let i=32;i<40;i++)if(view[i]!==prior[i])return 0x3fffff
@@ -280,5 +287,5 @@ export function coverage(width,height,tile=96) {
     regions(append,union)
     return count/4
   }
-  return {start,locate,balls,shaft,shade,guides,effect,box,all,regions,spans,pack}
+  return {start,locate,coverRack,balls,shaft,shade,guides,effect,box,all,regions,spans,pack}
 }

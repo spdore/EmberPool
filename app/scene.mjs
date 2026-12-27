@@ -225,7 +225,8 @@ export function render(g,s,delta){
   else paths.reset()
   const pulse=effect(g,s)
   const chalking=s.phase==='aim' && s.time-s.chalkAt<1.18
-  const reused=frame.draw(data,deck,stick?transform:null,drawGuide?paths:null,!!pulse||chalking,
+  const moving=pulse||chalking?{pulse,chalk:chalking}:null
+  const reused=frame.draw(data,deck,stick?transform:null,drawGuide?paths:null,moving,
     s.phase==='aim')
   gpu.begin(!frame.base.repeated)
   if(frame.base.repeated){
