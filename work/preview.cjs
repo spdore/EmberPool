@@ -45,6 +45,9 @@ module.exports = (win, app) => {
       if (process.env.PAGED_CHECK) return await require('./verify-pages.cjs')({ win,w,wait })
       if (process.env.NATIVE_ART) {
         fs.mkdirSync('work/native/art',{recursive:true})
+        const icons=await w.executeJavaScript('('+require('./controls.cjs').toString()+')()')
+        fs.writeFileSync('work/native/art/controls.png',Buffer.from(icons.split(',')[1],'base64'))
+        if(process.env.NATIVE_ART==='controls')return
         for (const name of ['labels','artwork','numbers','scratches']) {
           const png=await w.executeJavaScript('paintMaterial('+JSON.stringify(name)+')')
           fs.writeFileSync('work/native/art/'+name+'.png',Buffer.from(png.split(',')[1],'base64'))

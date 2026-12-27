@@ -100,14 +100,16 @@ static void test_input(void){
     for(int i=0;i<4;i++)test_draw(.08,NULL);
     EXPECT(play.stick.side>0. && play.stick.high>0. && play.stick.elev>0.);
     press_key('W',0);press_key('D',0);press_key('E',0);
-    test_button(FORCE);EXPECT(fabs(play.stick.p-.43)<.02);
+    test_button(FORCE);EXPECT(fabs(play.stick.p-.515)<.01);
+    test_button(FINE_ON);test_frame();EXPECT(play.fine);
+    test_button(FINE_OFF);test_frame();EXPECT(!play.fine);
     test_key('X');EXPECT(!play.stick.side&&!play.stick.high&&!play.stick.elev);
     test_key('C');EXPECT(play.game.chalk==1. && play.game.uses[0]==2);
     test_key(VK_RETURN);EXPECT(play.phase==AIMING);
     for(int i=0;i<15;i++)test_draw(.09,NULL);
     test_drag(85,ui.h-90,140,ui.h-128,0);
     EXPECT(play.stick.side>0. && play.stick.high>0. && fabs(length2(play.stick.side,play.stick.high)-1.)<1.e-6);
-    test_drag(204,ui.h-80,218,ui.h-110,0);
+    test_drag(angle_box.x+77,angle_box.y+63,angle_box.x+78,angle_box.y+13,0);
     EXPECT(play.stick.elev>.5);
     test_key('G');
     for(int i=0;i<160 && !sim.published.n;i++)test_frame();
@@ -141,6 +143,8 @@ static void test_input(void){
     window_proc(window,WM_SETFOCUS,0,0);
     double t=play.time;
     test_draw(.05,L"pause");EXPECT(play.time==t);
+    test_button(HELP);test_frame();EXPECT(shortcuts);
+    test_button(HELP);test_frame();EXPECT(!shortcuts);
     test_button(GUIDE);EXPECT(!settings.guide);test_button(GUIDE);
     test_button(SKIP_TRACK);EXPECT(settings.track==1);
     test_button(BACKTRACK);EXPECT(settings.track==0);
@@ -198,6 +202,14 @@ static void test_input(void){
     EXPECT(show_fps && gpu_w==w*(int)samples);
     press_key('P',0);test_key('P');test_frame();EXPECT(!show_fps);
     test_key(VK_F3);test_frame();EXPECT(show_fps);
+    // Two screen renders, with non-frame fence signals in between.
+    FrameMeter meter={.ticket={11,15},.frames=2};
+    EXPECT(retire_frames(&meter,10)==0);
+    EXPECT(retire_frames(&meter,14)==1);
+    EXPECT(retire_frames(&meter,14)==0);
+    meter.ticket[0]=19;meter.frames++;
+    EXPECT(retire_frames(&meter,20)==2);
+    EXPECT(retire_frames(&meter,21)==0);
     input.active=0;
     log_line("Input tests passed: %u checks",checks);
 }

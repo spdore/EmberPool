@@ -4,14 +4,15 @@
 
 // GPU atlas. The illustrations on the left use the original RGBA samples.
 // The right half contains antialiased glyphs from the local Windows font.
-enum ArtId {CREST,EIGHT_ICON,RED_ICON,SPIN_RIM,STRIKE_ICON,SCORE_PANEL,ANGLE_FACE,CHOICE,CHOICE_ON,GAUGE,BUTTON,ART_COUNT};
+enum ArtId {CREST,EIGHT_ICON,RED_ICON,SPIN_RIM,STRIKE_ICON,SCORE_PANEL,ANGLE_FACE,CHOICE,CHOICE_ON,GAUGE,BUTTON,CONTROLS,ART_COUNT};
 typedef struct {int x,y,w,h;} Sprite;
 typedef struct {Sprite image;int advance;} Letter;
 typedef struct {const char *key;int x,y;} Origin;
 static const Origin artwork[]={
     {"crest",4,4},{"eight",1616,4},{"reds",1816,4},{"spinrim",1616,206},
     {"strike",1616,600},{"score",4,870},{"angle",1510,918},
-    {"choice0",4,1198},{"choice1",4,1420},{"gauge",4,1644},{"button",1100,1200}
+    {"choice0",4,1198},{"choice1",4,1420},{"gauge",4,1644},{"button",1100,1200},
+    {"controls",1360,1212}
 };
 _Static_assert(COUNT(artwork)==ART_COUNT,"interface atlas");
 static Sprite images[ART_COUNT];
@@ -35,7 +36,7 @@ static void raster_letters(uint32_t *pixels){
     for(unsigned f=0;f<2;f++){
         HFONT font=CreateFontW(-font_sizes[f],0,0,0,f?FW_BOLD:FW_MEDIUM,FALSE,FALSE,FALSE,
           DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,
-          DEFAULT_PITCH|FF_DONTCARE,L"Microsoft YaHei UI");
+          DEFAULT_PITCH|FF_DONTCARE,f?L"KaiTi":L"Microsoft YaHei UI");
         if(!font)fatal("No interface font");
         HGDIOBJ before=SelectObject(dc,font);
         TEXTMETRICW metrics;
@@ -114,7 +115,7 @@ static struct {
     HitBox hit[72];
 } ui;
 static void layout(void) {
-    ui.scale=fmin(screen_w/1360.,screen_h/800.);
+    ui.scale=fmin(1.48,fmin(screen_w/1450.,screen_h/850.));
     ui.w=screen_w/ui.scale;
     ui.h=screen_h/ui.scale;
 }

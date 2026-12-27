@@ -13,11 +13,15 @@ if ($Kernels) {
     & work/bin/kernels.exe | Tee-Object -FilePath work/reports/kernels.txt
     Assert-LocalBuildResult 'Kernel tests'
 }
-if ($Art -or !(Test-Path -LiteralPath 'work/native/art/labels.png')) {
-    $env:NATIVE_ART='1'
+$controls=Get-Item -LiteralPath 'work/native/art/controls.png' -ErrorAction SilentlyContinue
+$changed=Get-Item -LiteralPath 'app/index.html','work/controls.cjs' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$allArt=$Art -or !(Test-Path -LiteralPath 'work/native/art/labels.png')
+if ($allArt -or !$controls -or $controls.LastWriteTime -lt $changed.LastWriteTime) {
+    $env:NATIVE_ART=if($allArt){'1'}else{'controls'}
     try {
         & npm run preview
         Assert-LocalBuildResult 'Generate local art'
+        if(!(Test-Path -LiteralPath 'work/native/art/controls.png')){throw 'Missing original control icons'}
     } finally {
         Remove-Item -LiteralPath Env:/NATIVE_ART -ErrorAction SilentlyContinue
     }

@@ -111,7 +111,7 @@ function picture(name,file){
     originalImages.push(header,png)
   }
 }
-for(const name of ['numbers','artwork','labels','scratches'])picture(name,out+'/art/'+name+'.png')
+for(const name of ['numbers','artwork','labels','scratches','controls'])picture(name,out+'/art/'+name+'.png')
 for(const name of ['indirect','crest','gauge','score','button','angle','eight','reds','choice0','choice1','spinrim','strike'])
   picture(name,'app/assets/'+name+'.png')
 

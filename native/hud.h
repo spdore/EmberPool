@@ -8,7 +8,7 @@ enum Action {
     NO_ACTION, BLOCK, START_POOL, START_SKILL, START_SN, OPTIONS, QUIT, RESUME, AGAIN, HOME_SCREEN,
     VIEW_MODE, GUIDE, LOCK_ON, PATHS, SOUND, MUSIC, BACKTRACK, SKIP_TRACK, RANDOMIZE, FULLSCREEN,
     TOP, LOW_CAM, RESET, SPIN, ELEVATION, CHALK_UP, FINE, DIAL, FORCE, FIRE, CONFIRM,
-    SKILL_ONE, SKILL_TWO, SKILL_THREE, SKILL_FOUR, FX_LEVEL, MUSIC_LEVEL
+    SKILL_ONE, SKILL_TWO, SKILL_THREE, SKILL_FOUR, FX_LEVEL, MUSIC_LEVEL, FINE_ON, FINE_OFF, HELP
 };
 enum Color { IVORY=0xfff4d7, GOLD=0xf3d590, BRASS=0xd1a15c, LIGHT=0xffefad, SKY=0x94ebdc,
     SHADE=0x091a18, DEEP=0x071211, ACTIVE=0x125544, DIM=0xa6b9ac };
@@ -18,9 +18,7 @@ static const wchar_t *mode_titles[]={L"中式八球",L"绝技八球",L"斯诺克
 static const unsigned accents[]={GOLD,0xffb352,0x9acdfa,0x63e5ca,0xf49090};
 static const wchar_t *move_help[]={L"",L"撞散目标球周围的彩球，黑八不受冲击",L"首次合法碰撞后母球立即停住",
     L"首次合法碰撞后，目标球受到袋口牵引",L"首次合法碰撞后母球沿原路回拉"};
-static const wchar_t *sn_targets[]={L"彩球",L"红球",L"黄球",L"绿球",L"棕球",L"蓝球",L"粉球",L"黑球"};
-static const wchar_t *pool_targets[]={L"开球",L"全色",L"花色",L"黑八"};
-static const wchar_t *camera_names[]={L"全景跟随",L"保持视角",L"侧面全景"};
+static const wchar_t *camera_names[]={L"顺杆拉远",L"保持机位",L"侧面全景"};
 static const wchar_t *song_title(int track){return setlist[track];}
 static void border(Box b,int active,int over){
     paint(b,active?ACTIVE:over?0x214438:SHADE,.94,8,0);
@@ -38,131 +36,216 @@ static void divider(double x,double y,double w){
     line_ui(x,y,x+w,y,1.,BRASS,.47);
     dot_ui(x,y,2,BRASS,.92);dot_ui(x+w,y,2,BRASS,.92);
 }
-static void title_screen(void){
-    double c=fmax(308.,ui.w*.286),m=ui.h*.5;
-    paint(box(0,0,ui.w,ui.h),0x020605,.14,0,0);
-    icon(CREST,box(c-248,m-324,496,265));
-    for(int i=0;i<3;i++){
-        double y=m+3.+i*82.;
-        Box b=box(c-190,y-38,380,76);
-        int over=hot(box(c-180,y-34,360,68),START_POOL+i);
-        icon(over?CHOICE_ON:CHOICE,b);
-        icon(i==2?RED_ICON:EIGHT_ICON,box(c-130,y-22,44,44));
-        if(i==1){
-            dot_ui(c-92,y-12,9,BRASS,1.);
-            centre(c-92,y-12,13,DEEP,L"+");
+// The same logical rectangles as app/style.css are used for input and draw.
+static void detail(int x,int y,int w,int h,Box b) {
+    Sprite s=images[CONTROLS];
+    sprite((Sprite){s.x+x,s.y+y,w,h},b,0xffffffu,1.);
+}
+static Box expand_icon(Box b,double factor){
+    double dx=b.w*(factor-1.)*.5,dy=b.h*(factor-1.)*.5;
+    return box(b.x-dx,b.y-dy,b.w+2.*dx,b.h+2.*dy);
+}
+static void round_button(double x,double y,double w,int slot,int action,double size,int active) {
+    boundary();
+    Box b=box(x,y,w,w);
+    if(hot(b,action))b=expand_icon(b,1.055);
+    icon(BUTTON,b);
+    if(active)detail(554,556,92,92,expand_icon(b,.72));
+    detail(4+128*slot,4,120,120,expand_icon(b,size/w));
+    boundary();
+}
+static void menu_corners(void){
+    double edge=18./ui.scale;
+    paint(box(edge,edge,ui.w-2*edge,ui.h-2*edge),0xddb36b,.26,0,1./ui.scale);
+    for(int i=0;i<4;i++){
+        int sx=(i&1)?-1:1,sy=(i&2)?-1:1;
+        double x=sx>0?edge:ui.w-edge,y=sy>0?edge:ui.h-edge;
+        for(int j=0;j<2;j++){
+            double d=6.*j/ui.scale,n=(j?51.:84.)/ui.scale;
+            double u=x+sx*d,v=y+sy*d;
+            line_ui(u,v,u+sx*n,v,1./ui.scale,GOLD,.9);
+            line_ui(u,v,u,v+sy*n,1./ui.scale,GOLD,.9);
         }
-        centre(c,y,23,over?LIGHT:IVORY,mode_titles[i]);
-        centre(c+117,y,15,GOLD,i==0?L"1":i==1?L"2":L"3");
+        centre(x+15*sx/ui.scale,y+15*sy/ui.scale,16/ui.scale,GOLD,L"◇");
     }
-    divider(c-120,m+235,240);
-    chip(box(c-137,m+258,130,40),OPTIONS,L"设置与操作",0);
-    chip(box(c+7,m+258,130,40),QUIT,L"退出游戏",0);
+}
+static void title_screen(void){
+    double c=ui.w*.244;
+    double w=limit(fmin(screen_w*.36,screen_h*.62),fmin(332.,screen_w*.46),790.)/ui.scale;
+    double h=w*286./536.,bw=.72*w,bh=.2*bw;
+    double gap=limit(screen_h*.014,10.,25.)/ui.scale;
+    double t=ui.h*.5-.49*(h+w*.05+3*bh+2*gap);
+    detail(4,136,640,360,box(0,0,ui.w,ui.h));
+    menu_corners();
+    icon(CREST,box(c-w*.5,t,w,h));
+    int focus=0;
+    for(int j=0;j<3;j++){
+        Box b=box(c-.5*bw,t+h+w*.05+j*(bh+gap),bw,bh);
+        if(inside(b,ui.mx,ui.my))focus=j;
+    }
+    for(int i=0;i<3;i++){
+        Box b=box(c-bw*.5,t+h+w*.05+i*(bh+gap),bw,bh);
+        if(hot(b,START_POOL+i))b=expand_icon(b,1.04);
+        icon(i==focus?CHOICE_ON:CHOICE,b);
+        Box badge=box(b.x+b.w*.16,b.y+b.h*.15,b.h*.7,b.h*.7);
+        if(i==1)detail(516,4,120,120,badge);
+        else icon(i==2?RED_ICON:EIGHT_ICON,badge);
+        double font=limit(fmin(.0185*screen_w,.0315*screen_h),19.,42.)/ui.scale;
+        int count=(int)wcslen(mode_titles[i]);
+        for(int j=0;j<count;j++){
+            wchar_t ch[]={mode_titles[i][j],0};
+            centre(c+font*(.64+1.16*(j-(count-1)*.5)),b.y+b.h*.5,font,i==focus?0x2d1807:0xffe4ac,ch);
+        }
+    }
+    round_button(44,44,58,0,OPTIONS,25,0);
 }
 static void scoreboard(void){
     const Match *g=&play.game;
-    double c=ui.w*.5,y=45;
-    icon(SCORE_PANEL,box(c-248,y-37,496,98.8));
+    double c=ui.w*.5,y=48;
+    icon(SCORE_PANEL,box(c-246,12,492,98));
     for(int side=0;side<2;side++){
-        int active=side==g->turn;
-        int sign=side?1:-1;
+        int active=side==g->turn,sign=side?1:-1;
+        double mid=c+168*sign;
         wchar_t n[16];
         swprintf(n,COUNT(n),L"%03d",g->score[side]);
-        centre(c+171*sign,y,20,active?LIGHT:DIM,side?L"电脑":L"玩家");
+        if(snooker(g)||g->group[side]<0)
+            centre(mid,y-1,22,active?0xffdc8e:0xb5aa91,side?L"电脑":L"玩家");
+        else {
+            dot_ui(mid,y,17,0xf9edcc,1.);
+            if(g->group[side])paint(box(mid-16,y-7,32,14),0xba4d22,1,5,0);
+            else dot_ui(mid,y,16,0xa53320,1.);
+            dot_ui(mid-6,y-6,3,IVORY,.7);
+        }
         int dim=1;
         for(int j=0;j<3;j++){
             if(n[j]!=L'0'||j==2)dim=0;
             wchar_t digit[]={n[j],0};
-            centre(c+78*sign+31.25*(j-1),y-1,30,dim?0x403d32:IVORY,digit);
+            double x=c+77*sign+31.*(j-1);
+            centre(x,y,32,dim?0x403d38:0xffedbf,digit);
+            line_ui(x-14,y,x+14,y,1.,0x080400,.42);
         }
-        if(active)line_ui(c+152*sign,y+19,c+190*sign,y+19,2,SKY,.96);
+        if(active){
+            line_ui(mid-32,78,mid+32,78,3,GOLD,.85);
+            line_ui(mid-15,78,mid+15,78,2,IVORY,.94);
+        }
     }
     int target=on_ball(g);
-    const wchar_t *goal=snooker(g)?sn_targets[target]:target<0&&!g->opening?L"未分":pool_targets[target+1];
-    centre(c,y,16,LIGHT,goal);
-}
-static void skills_bar(double x,double y){
+    if(!snooker(g))icon(EIGHT_ICON,box(c-24,y-21,48,48));
+    else {
+        static const unsigned colors[]={0xa8487a,0xdb171a,0xfcd023,0x139457,0x95522d,0x2479ce,0xed869d,0x08090a};
+        dot_ui(c,y+3,22,colors[(unsigned)target<COUNT(colors)?target:0],1.);
+        dot_ui(c-8,y-5,4,IVORY,.64);
+        if(!target)centre(c,y+3,12,IVORY,L"彩球");
+    }
     boundary();
+}
+static void skills_bar(void){
     Match *g=&play.game;
-    int hover=0;
-    for(int j=0;j<5;j++)
-        dot_ui(x-17.,y+4.+8*j,3.,j<g->energy[0]?GOLD:0x406256,1.);
+    int chosen=play.stick.skill;
+    double x=25,y=102;
+    paint(box(x,y,130,30),SHADE,.84,0,0);
+    line_ui(x,y,x+130,y,1,BRASS,.92);line_ui(x,y+30,x+130,y+30,1,BRASS,.92);
+    centre(x+38,y+15,14,GOLD,L"你");
+    for(int j=0;j<5;j++)centre(x+55+j*12,y+15,12,GOLD,j<g->energy[0]?L"◆":L"◇");
     for(int i=1;i<=4;i++){
-        int armed=play.stick.skill==i,rest=g->cool[0][i];
-        Box b=box(x+(i-1)*96.,y,90.,41.);
-        int over=hot(b,SKILL_ONE+i-1);
-        if(over)hover=i;
-        border(b,armed,over);
-        unsigned ink=available(g,i)?accents[i]:DIM;
-        wchar_t key[8];
+        Box b=box(x,y+38+(i-1)*46,130,40);
+        int armed=play.stick.skill==i,rest=g->cool[0][i],enabled=available(g,i);
+        int over=play.phase==AIMING&&hot(b,SKILL_ONE+i-1);
+        if(over)chosen=i;
+        unsigned ink=enabled?accents[i]:DIM;
+        paint(b,armed||over?0x3f321d:0x071e19,enabled?.93:.64,3.,0.);
+        paint(b,armed||over?ink:0xac884e,1.,3.,armed||over?2:1);
+        paint(box(x+1,b.y+1,3,38),ink,.93,1,0);
+        wchar_t key[16];
         swprintf(key,COUNT(key),L"%d",i);
-        centre(b.x+14,y+19,14,ink,key);
-        centre(b.x+43,y+19,16,ink,moves[i]);
-        if(rest){
-            swprintf(key,COUNT(key),L"%d",rest);
-            centre(b.x+75,y+19,14,GOLD,key);
-        }else for(int j=0;j<price[i];j++)dot_ui(b.x+74,y+19.+(j-(price[i]-1)*.5)*8.,2.45,ink,.95);
+        centre(x+18,b.y+20,17,ink,key);
+        centre(x+54,b.y+20,20,enabled?0xffeecd:DIM,moves[i]);
+        swprintf(key,COUNT(key),rest?L"冷却 %d":L"◆%d",rest?rest:price[i]);
+        label(x+121,b.y+20,12,ink,RIGHT_TEXT,key);
     }
-    if(hover){
-        wchar_t info[112];
-        int rest=g->cool[0][hover];
-        if(rest)swprintf(info,COUNT(info),L"%ls  ·  再击 %d 杆后可用",moves[hover],rest);
-        else swprintf(info,COUNT(info),L"%ls  ·  消耗 %d 点能量",move_help[hover],price[hover]);
-        double width=text_width(info,15.)+32.;
-        paint(box(x+189.-width*.5,y-45,width,35.),DEEP,.94,8.,0.);
-        centre(x+189.,y-28.,15.,IVORY,info);
+    const wchar_t *help=chosen?move_help[chosen]:play.phase==AIMING?L"按 1–4 选绝技，再按取消 · 合法击球恢复一格":L"";
+    double left=x+4,top=y+236;
+    for(const wchar_t *p=help;*p;p++){
+        wchar_t ch[]={*p,0};
+        double size=text_width(ch,13);
+        if(left+size>x+149){left=x+4;top+=21;}
+        label(left,top,13,IVORY,LEFT_TEXT,ch);
+        left+=size;
     }
+    boundary();
 }
 static void notice_bar(const wchar_t *s,double y);
+static int precise_aim(void);
 static void stroke_controls(void){
     const Stroke *s=&play.stick;
     double w=ui.w,h=ui.h,c=w*.5;
     wchar_t caption[40];
-    spin_box=box(22,h-(overhead()?134:153),127,127);
-    int hover=hot(spin_box,SPIN);
+    spin_box=box(35,h-159,128,128);
+    hot(spin_box,SPIN);
     icon(SPIN_RIM,spin_box);
-    double x=85.5+s->side*44.5,y=spin_box.y+63.5-s->high*44.5;
-    dot_ui(x,y,7.,DEEP,.66);dot_ui(x,y,5.9,0xff5645,1.);dot_ui(x-1.6,y-1.9,1.8,IVORY,.85);
-    if(hover)notice_bar(L"WASD  调整击球点",115.);
+    double x=99+s->side*44.8,y=h-95-s->high*44.8;
+    line_ui(67,h-95,131,h-95,1,0x452912,.55);
+    line_ui(99,h-127,99,h-63,1,0x452912,.55);
+    dot_ui(x,y,7.,DEEP,.66);dot_ui(x,y,6.,0xb63318,1.);dot_ui(x-1.6,y-1.9,1.8,IVORY,.85);
     boundary();
-    angle_box=box(151,h-130,169,98);
-    int angle_hot=hot(angle_box,ELEVATION);
+    angle_box=box(178,h-140,156,90);
+    hot(angle_box,ELEVATION);
     icon(ANGLE_FACE,angle_box);
-    double ox=angle_box.x+.216*angle_box.w,oy=angle_box.y+.91*angle_box.h;
-    double ax=ox+95*cos(s->elev),ay=oy-95*sin(s->elev);
-    line_ui(ox,oy,ax,ay,5,0x543a1f,1.);
-    line_ui(ox,oy,ax,ay,2.4,LIGHT,1.);
-    dot_ui(ox,oy,5.,GOLD,1.);
+    double ox=angle_box.x+119,oy=angle_box.y+81;
+    double ax=ox-95*cos(s->elev),ay=oy-95*sin(s->elev);
+    line_ui(ax,ay,ox,oy,5,0x543a1f,1.);
+    line_ui(ax+12*cos(s->elev),ay+12*sin(s->elev),ox,oy,3.2,LIGHT,1.);
     swprintf(caption,COUNT(caption),L"%d°",(int)round(s->elev*180./PI));
-    centre(236,h-19,15,IVORY,angle_hot?L"Q / E  杆角":caption);
-    swprintf(caption,COUNT(caption),L"C  巧粉 %d%%  ×%d",(int)round(play.game.chalk*100),play.game.uses[0]);
-    if(chip(box(142,28,151,39),CHALK_UP,caption,0))
-        notice_bar(L"擦巧粉延长辅助线",115.);
+    label(347,h-104,21,IVORY,RIGHT_TEXT,caption);
     boundary();
-    Box ruler=box(c-188,h-75.,376,49.);
-    border(ruler,0,hot(ruler,DIAL));
-    double step=8.,shift=remainder(s->a*180./PI*4.,10.);
-    int n=(int)round(s->a*180./PI*4.-shift);
-    for(int j=-27;j<=27;j++){
-        double dx=(j-shift)*step;
-        if(fabs(dx)>175.)continue;
-        double length=(j+n)%10==0?21.:(j+n)%5==0?15.:9.;
-        line_ui(c+dx,h-43.-length,c+dx,h-43.,1.25,GOLD,.96-.44*square(dx/176.));
+    round_button(164,h-187,62,3,CHALK_UP,35,0);
+    double coating=play.game.chalk;
+    for(int i=0;i<32;i++){
+        double a=i*(TAU/32.),b=(i+1)*(TAU/32.);
+        line_ui(195+23.5*sin(a),h-156-23.5*cos(a),195+23.5*sin(b),h-156-23.5*cos(b),
+                2.4,i<coating*32?0x76d8ff:0x69432a,1.);
     }
-    line_ui(c,h-71,c,h-33,2.4,SKY,1);
-    chip(box(c-279,h-70.,81,39),FINE,L"F 微调",play.fine);
-    chip(box(c+198,h-70.,81,39),PATHS,L"G 预测",play.paths);
-    if(arcade(&play.game))skills_bar(c-189.,h-130.);
+    Box left=box(204,h-147,34,23);
+    paint(left,DEEP,1,11,0);paint(left,GOLD,1,11,1.);
+    swprintf(caption,COUNT(caption),L"×%d",play.game.uses[0]);
+    centre(221,h-135.5,15,IVORY,caption);
     boundary();
-    Box gauge=box(w-380.,h-89.,252,41.);
-    icon(GAUGE,gauge);
-    force_box=box(gauge.x+gauge.w*.205,gauge.y,gauge.w*.683,gauge.h);
-    hot(gauge,FORCE);
-    paint(box(force_box.x,force_box.y+15,force_box.w*s->p,11),s->p>.8?0xf8ae5e:SKY,.96,4,0);
-    swprintf(caption,COUNT(caption),L"力度  %d%%",(int)round(s->p*100));
-    centre(w-246,h-108,16,IVORY,caption);
-    Box fire=box(w-128.,h-130.,108,108);
-    if(hot(fire,FIRE)||play.charge)dot_ui(w-74.,h-76.,54.,GOLD,.35);
+    int fine=precise_aim();
+    Box ruler=box(c-66,h-81,132,38);
+    detail(4,544,488,104,box(c-122,h-88,244,52));
+    hot(ruler,DIAL);
+    double step=fine?6.:12.,phase=remainder(s->a*180./PI*(fine?500.:8.33333333333),step*4.);
+    for(int j=-14;j<=14;j++){
+        double dx=step*j-phase;
+        if(fabs(dx)>63.)continue;
+        double len=j%4?6.:12.;
+        line_ui(c+dx,h-62-len,c+dx,h-62+len,j%4?1.:2.,GOLD,1.-.72*square(square(dx/64.)));
+    }
+    detail(504,544,26,76,box(c-6.5,h-81,13,38));
+    for(int i=0;i<2;i++){
+        double mid=c+(i?96.:-96.);
+        Box b=box(mid-26,h-88,52,52);
+        hot(b,i?FINE_ON:FINE_OFF);
+        icon(BUTTON,b);
+        if(fine==i)detail(554,556,92,92,expand_icon(b,.72));
+        centre(mid,h-62,21,fine==i?0x33210e:0xc8b58c,i?L"细":L"粗");
+    }
+    boundary();
+    double gx=w-498,gy=h-95;
+    icon(GAUGE,box(gx,gy-32,396,64));
+    force_box=box(gx+81,gy-30,270,60);
+    hot(force_box,FORCE);
+    double charge=limit((s->p-.03)/.97,0,1);
+    int span=(int)round(540*charge);
+    if(span)detail(4,504,span,26,box(gx+81,gy-6,span*.5,13));
+    double pos=gx+81+270*charge;
+    paint(box(pos-2,gy-16,4,32),LIGHT,1.,.6,0);
+    paint(box(pos-4,gy-16,8,4),GOLD,1.,.6,0);
+    paint(box(pos-4,gy+12,8,4),GOLD,1.,.6,0);
+    swprintf(caption,COUNT(caption),L"%d%%",(int)round(s->p*100));
+    centre(gx+42,gy,21,IVORY,caption);
+    Box fire=box(w-142,h-147,104,104);
+    if(hot(fire,FIRE)||play.charge)fire=expand_icon(fire,1.055);
     icon(STRIKE_ICON,fire);
 }
 static void notice_bar(const wchar_t *s,double y){
@@ -174,15 +257,12 @@ static void notice_bar(const wchar_t *s,double y){
 }
 static void play_screen(void){
     scoreboard();
-    chip(box(23,28,110,39),OPTIONS,L"Esc  设置",0);
-    if(play.phase==AIMING){
-        chip(box(ui.w-410,28,93,39),LOCK_ON,L"L  锁定",play.anchor);
-        chip(box(ui.w-311,28,93,39),LOW_CAM,L"H  低机位",play.low&&!play.top);
-    }
+    round_button(30,25,58,0,OPTIONS,25,0);
     if(play.phase!=PLACING){
-        chip(box(ui.w-212,28,93,39),TOP,L"V  俯视",overhead());
-        chip(box(ui.w-113,28,90,39),RESET,L"R  回正",0);
+        round_button(ui.w-88,25,58,1,TOP,25,overhead());
+        round_button(ui.w-81,94,44,2,RESET,21,0);
     }
+    if(arcade(&play.game))skills_bar();
     if(play.phase==PLACING){
         const wchar_t *s=play.game.hand==IN_D?L"点击 D 区放置母球":play.game.hand==KITCHEN?L"点击开球线后方放置母球":L"点击台面空位放置母球";
         notice_bar(s,ui.h-100);
@@ -192,77 +272,101 @@ static void play_screen(void){
     else if(play.phase==ROLLING&&play.stick.skill)notice_bar(moves[play.stick.skill],ui.h-50.);
     if(play.banner && play.time<play.fade_at)notice_bar(play.banner,117.);
 }
-static void modal(double width,double height,const wchar_t *title){
+static int shortcuts;
+static void backdrop(void){
     ui.buttons=0;
     hot(box(0,0,ui.w,ui.h),BLOCK);
-    paint(box(0,0,ui.w,ui.h),0x020805,.59,0.,0.);
-    double x=(ui.w-width)*.5,y=(ui.h-height)*.5;
-    Box b=box(x,y,width,height);
-    paint(b,0x0b221f,.99,19,0);
-    paint(b,GOLD,.88,19,1.3);
-    paint(box(x+6,y+6,width-12,height-12),BRASS,.4,14,1.);
-    centre(ui.w*.5,y+42,24,LIGHT,title);
-    divider(x+40,y+76,width-80);
+    paint(box(0,0,ui.w,ui.h),0x04100e,.82,0,0);
+    detail(4,136,640,360,box(0,0,ui.w,ui.h));
+}
+static int setting_row(double x,double y,const wchar_t *text,int action) {
+    Box r=box(x,y,394,54);
+    int over=action>0 && hot(r,action);
+    if(over)paint(r,0x77582a,.28,0.,0.);
+    label(x+14,y+27,23,over?LIGHT:IVORY,LEFT_TEXT,text);
+    line_ui(x,y+54,x+394,y+54,1.,BRASS,.3);
+    return over;
 }
 static void mixer_row(double x,double y,int row,int percent,const wchar_t *name){
-    Box b=volume_box[row]=box(x+60,y,150.,37);
+    setting_row(x,y,name,0);
+    Box b=volume_box[row]=box(x+215,y+4,155,46);
     hot(b,row?MUSIC_LEVEL:FX_LEVEL);
-    label(x,y+18,15.,IVORY,LEFT_TEXT,name);
-    paint(box(b.x,y+15,b.w,6),DEEP,1,3,0);
-    paint(box(b.x,y+15,b.w*percent*.01,6),GOLD,.95,3,0);
-    dot_ui(b.x+b.w*percent*.01,y+18,6.,IVORY,1.);
-    wchar_t v[10];
-    swprintf(v,COUNT(v),L"%d%%",percent);
-    label(x+265,y+18,14.,GOLD,RIGHT_TEXT,v);
+    double end=b.x+b.w*percent*.01;
+    paint(box(b.x,y+25,b.w,4),IVORY,.23,0,0);
+    paint(box(b.x,y+25,end-b.x,4),GOLD,1.,0,0);
+    centre(end,y+26,19,IVORY,L"◆");
+}
+static void toggle_row(double x,double y,int action,const wchar_t *name,int on){
+    setting_row(x,y,name,action);
+    paint(box(x+324,y+15,48,24),on?0x305443:0x161d19,1.,2.,0.);
+    paint(box(x+324,y+15,48,24),on?GOLD:BRASS,.8,2.,1.);
+    paint(box(x+(on?351:327),y+18,18,18),on?LIGHT:0x897d67,1.,1.,0.);
 }
 static void settings_screen(void){
-    double c=ui.w*.5,t=(ui.h-634.)*.5;
-    modal(686.,634.,play.phase==MENU?L"游戏设置":L"已暂停");
-    double x=c-301.;
-    chip(box(x,t+97,142,40),GUIDE,L"辅助线",settings.guide);
-    chip(box(x+153,t+97,142,40),LOCK_ON,L"锁定瞄准视角",settings.stable);
-    chip(box(x+307,t+97,142,40),VIEW_MODE,camera_names[settings.view],0);
-    chip(box(x+460,t+97,142,40),FULLSCREEN,settings.fullscreen?L"切换窗口":L"切换全屏",0);
-    mixer_row(x+10,t+156,0,settings.sfx,L"音效");
-    mixer_row(x+319,t+156,1,settings.music,L"音乐");
-    chip(box(x,t+210,82,39),SOUND,settings.muted?L"取消静音":L"静音",settings.muted);
-    chip(box(x+93,t+210,76,39),BACKTRACK,L"上一首",0);
-    centre(c,t+230,16,IVORY,song_title(settings.track));
-    chip(box(x+433,t+210,76,39),SKIP_TRACK,L"下一首",0);
-    chip(box(x+520,t+210,82,39),RANDOMIZE,L"随机播放",settings.shuffle);
-    divider(x,t+274.,602.);
-    static const wchar_t *help[][2]={
-        {L"左键点选或拖动",L"瞄准目标球或调整方向"},
-        {L"右键拖动  /  滚轮",L"环绕、俯仰和缩放镜头"},
-        {L"方向键  /  Shift",L"调整方向与力度，按住 Shift 微调"},
-        {L"WASD  /  Q E  /  X",L"调整击球点、杆角或重置杆法"},
-        {L"空格  /  Enter",L"按住蓄力并松开击球，或直接击球"},
-        {L"1  2  3  4",L"选择绝技，再按一次取消"},
-        {L"Tab  /  P 或 F3  /  F11  /  Esc",L"隐藏界面、显示帧率、切换全屏或暂停"}
-    };
-    for(unsigned i=0;i<COUNT(help);i++){
-        label(x+21,t+304.+i*32.,15.,GOLD,LEFT_TEXT,help[i][0]);
-        label(x+261,t+304.+i*32.,15.,IVORY,LEFT_TEXT,help[i][1]);
+    backdrop();
+    double x=.1*ui.w,t=.5*ui.h-353;
+    centre(x+197,t+34,64,0xf5d18c,L"球房设置");
+    divider(x,t+88,394);
+    Box resume=box(x+30,t+108,334,66);
+    icon(hot(resume,RESUME)?CHOICE_ON:CHOICE,resume);
+    centre(x+197,t+141,26,inside(resume,ui.mx,ui.my)?0x33210e:IVORY,L"继续游戏");
+    mixer_row(x,t+190,0,settings.sfx,L"音效");
+    mixer_row(x,t+244,1,settings.music,L"音乐");
+    chip(box(x,t+305,58,36),SOUND,settings.muted?L"开启":L"静音",0);
+    chip(box(x+64,t+305,42,36),BACKTRACK,L"‹",0);
+    chip(box(x+111,t+305,206,36),RANDOMIZE,song_title(settings.track),settings.shuffle);
+    chip(box(x+322,t+305,72,36),SKIP_TRACK,L"下一首",0);
+    toggle_row(x,t+350,GUIDE,L"巧粉引导线",settings.guide);
+    setting_row(x,t+404,L"出杆镜头",VIEW_MODE);
+    label(x+373,t+431,19,LIGHT,RIGHT_TEXT,camera_names[settings.view]);
+    toggle_row(x,t+458,FULLSCREEN,L"全屏",settings.fullscreen);
+    setting_row(x,t+512,L"操作快捷键",HELP);
+    label(x+373,t+539,18,GOLD,RIGHT_TEXT,shortcuts?L"−":L"+");
+    if(play.phase!=MENU){
+        setting_row(x,t+566,L"返回球房",HOME_SCREEN);
+        Box again=box(x+232,t+567,158,52);
+        int over=hot(again,AGAIN);
+        centre(x+307,t+593,19,over?LIGHT:GOLD,L"重新开局");
     }
-    divider(x,t+526,602.);
-    if(play.phase==MENU){
-        chip(box(c-173,t+551,166,48),RESUME,L"返回",1);
-        chip(box(c+7,t+551,166,48),QUIT,L"退出游戏",0);
-    }else{
-        chip(box(x,t+551,142,48),RESUME,L"继续游戏",1);
-        chip(box(x+153,t+551,142,48),AGAIN,L"重新开局",0);
-        chip(box(x+307,t+551,142,48),HOME_SCREEN,L"主菜单",0);
-        chip(box(x+460,t+551,142,48),QUIT,L"退出游戏",0);
+    setting_row(x,t+620,L"退出游戏",QUIT);
+    if(!shortcuts)return;
+    static const wchar_t *help[][2]={
+        {L"左键拖动 / ← →",L"瞄准 / 逐格调整"},
+        {L"F / 按住 Shift",L"切换粗细 / 临时细调"},
+        {L"C / 蓝色巧粉",L"擦杆头"},
+        {L"右键拖动 / 滚轮",L"环视或平移 / 缩放"},
+        {L"V / R / H / L",L"俯视 / 回正 / 贴台 / 锁定"},
+        {L"单击球 / 台面",L"瞄球心 / 指方向"},
+        {L"B / G",L"切换出杆镜头 / 人机预演"},
+        {L"↑ ↓ / 回车",L"力度 / 击球"},
+        {L"按住空格",L"蓄力，松开击球"},
+        {L"W A S D / X",L"击球点 / 居中"},
+        {L"Q E",L"抬杆角度"},
+        {L"1  2  3  4",L"选择绝技，再按一次取消"},
+        {L"P / F3 / Tab",L"实时帧率 / 隐藏界面"},
+        {L"Esc / F11",L"设置 / 全屏"}
+    };
+    double a=ui.w*.453;
+    for(unsigned i=0;i<COUNT(help);i++){
+        label(a,t+32.+i*49.,18,GOLD,LEFT_TEXT,help[i][0]);
+        label(a+243,t+32.+i*49.,18,IVORY,LEFT_TEXT,help[i][1]);
+        line_ui(a,t+55+i*49.,a+510,t+55+i*49.,1,BRASS,.33);
     }
 }
 static void end_screen(void){
+    backdrop();
     double c=ui.w*.5,y=.5*ui.h;
-    modal(500,246,play.game.win?L"电脑获胜":L"你赢了");
+    centre(c,y-139,60,GOLD,play.game.win?L"电脑获胜":L"你赢了");
+    divider(c-194,y-79,388);
     wchar_t score[40];
     swprintf(score,COUNT(score),L"%ls    %d   -   %d",mode_titles[play.game.mode],play.game.score[0],play.game.score[1]);
-    centre(c,y-6,22,IVORY,score);
-    chip(box(c-187,y+39,180,46),AGAIN,L"再来一局",1);
-    chip(box(c+7,y+39,180,46),HOME_SCREEN,L"主菜单",0);
+    centre(c,y-27,24,IVORY,score);
+    for(int i=0;i<2;i++){
+        Box b=box(c-161.,y+24+i*80,322,64);
+        int over=hot(b,i?HOME_SCREEN:AGAIN);
+        icon(over?CHOICE_ON:CHOICE,b);
+        centre(c,b.y+32,24,over?0x33210e:IVORY,i?L"返回球房":L"再来一局");
+    }
 }
 static void compose_interface(void){
     ui.count=ui.buttons=0;
@@ -275,9 +379,10 @@ static void compose_interface(void){
     if(show_fps){
         boundary();
         wchar_t msg[56];
-        swprintf(msg,COUNT(msg),L"%.0f FPS    %d × %d",fps,screen_w,screen_h);
-        Box b=box(22.,78.,text_width(msg,15)+22,31.);
-        paint(b,DEEP,.9,6,0);centre(b.x+b.w*.5,93.5,15,SKY,msg);
+        swprintf(msg,COUNT(msg),L"%.0f FPS",fps);
+        double x=play.phase==MENU?113.:99.,y=play.phase==MENU?73.:54.;
+        label(x+1,y+1,18,DEEP,LEFT_TEXT,msg);
+        label(x,y,18,IVORY,LEFT_TEXT,msg);
     }
     boundary();
 }

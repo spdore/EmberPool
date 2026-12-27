@@ -28,6 +28,7 @@ static void cancel_controls(void){
 static void set_pause(int visible){
     cancel_controls();
     panel=visible;
+    shortcuts=0;
     ui.buttons=0;
     input.dirty=1;
 }
@@ -104,6 +105,9 @@ static void go(int action){
         stop_drag();play.top=0;reset_lens();break;
     case CHALK_UP:chalk_cue();break;
     case FINE:play.fine^=1;break;
+    case FINE_ON:play.fine=1;break;
+    case FINE_OFF:play.fine=0;break;
+    case HELP:shortcuts^=1;break;
     case FIRE:if(!play.charge)fire();break;
     case CONFIRM:
         if(play.phase==PLACING){
@@ -210,9 +214,9 @@ static void move_control(double px,double py){
         tip_offset((ui.mx-spin_box.x-r)/(.70*r),(spin_box.y+r-ui.my)/(.70*r));break;
     }
     case ELEVATION:
-        change_elevation(atan2(angle_box.y+.91*angle_box.h-ui.my,
-                               fmax(.01,ui.mx-angle_box.x-.216*angle_box.w)));break;
-    case FORCE:if(!play.charge)change_power((ui.mx-force_box.x)/force_box.w);break;
+        change_elevation(atan2(angle_box.y+.9*angle_box.h-ui.my,
+                               angle_box.x+.763*angle_box.w-ui.mx));break;
+    case FORCE:if(!play.charge)change_power(.03+.97*(ui.mx-force_box.x)/force_box.w);break;
     case FX_LEVEL:case MUSIC_LEVEL:{
         int row=input.drag==MUSIC_LEVEL;
         Box b=volume_box[row];
@@ -368,6 +372,20 @@ static void first_local(LPWSTR args){
     show_fps=wcsstr(args,L"--fps")!=NULL;
     next_local(0.);finish_screen();
 }
+// One fence per actual screen render. A page cannot be reused until its
+// previous submission completes. Ignore unrelated fence signals (resize,
+// texture upload, drain) and carry unfinished frames into the next sample.
+typedef struct {
+    uint64_t ticket[IN_FLIGHT];
+    unsigned frames;
+} FrameMeter;
+static unsigned retire_frames(FrameMeter *meter,uint64_t done){
+    unsigned pending=0;
+    for(unsigned i=0;i<IN_FLIGHT;i++)pending+=meter->ticket[i]>done;
+    unsigned complete=meter->frames-pending;
+    meter->frames=pending;
+    return complete;
+}
 static void play_local(LPWSTR args){
     first_local(args);
     input.active=1;
@@ -375,19 +393,26 @@ static void play_local(LPWSTR args){
     UpdateWindow(window);
     audio_start();
     double t0=now(),prev=t0;
-    unsigned frames=0;
+    FrameMeter meter={0};
     while(poll_window()){
         audio_update();
         if(input.asleep || input.minimized || ((panel||play.phase==FINISHED) && !input.dirty)){
             WaitMessage();
-            t0=prev=now();frames=0;continue;
+            t0=prev=now();meter=(FrameMeter){0};continue;
         }
         double t=now(),dt=limit(t-prev,0.,.1);
         prev=t;
         next_local(dt);
         finish_screen();
-        frames++;
-        if(t-t0>=.6){fps=frames/(t-t0);t0=t;frames=0;}
+        meter.ticket[page-pages]=page->ticket;
+        meter.frames++;
+        if(t-t0>=.6){
+            uint64_t done=INV(fence,GetCompletedValue);
+            if(done==UINT64_MAX)fatal("Device removed 0x%08lx",(unsigned long)DEV(GetDeviceRemovedReason));
+            double end=now();
+            fps=retire_frames(&meter,done)/(end-t0);
+            t0=end;
+        }
     }
     input.active=0;
     audio_stop();
