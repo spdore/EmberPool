@@ -119,7 +119,11 @@ function eyeLimit(x,y,z,a,pitch,overview=0) {
 }
 function shootPose(g,s) {
   const {r,l,w}=g.t, {x,z}=g.cue
-  const yaw=s.aim+s.orbit
+  // Keep small changes to the stroke independent of the sight line, as
+  // in the native camera. Orbit and zoom remain live in either mode.
+  const locked=s.lockAim && (s.phase==='aim'||s.phase==='strike') && g.turn===(s.seat??0)
+  if(!locked || s.anchorYaw==null || abs(angleDiff(s.anchorYaw,s.aim))>.265)s.anchorYaw=s.aim
+  const yaw=s.anchorYaw+s.orbit
   const pitch=clearance(g,yaw,s.pitch)
   const dx=sin(yaw), dz=-cos(yaw)
   const length=min((w-Math.sign(dx)*x)/max(.00001,abs(dx)),(l-Math.sign(dz)*z)/max(.00001,abs(dz)))

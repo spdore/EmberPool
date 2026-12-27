@@ -930,7 +930,7 @@ dd {
 #vernier i {
   position: absolute;
   inset: 6px -58px 7px;
-  transform: translateX(var(--turn, 0px));
+  will-change: transform;
   background:
     repeating-linear-gradient(90deg, #ffe6a2 0 2px, transparent 2px 48px) 2px center/48px 100%,
     repeating-linear-gradient(90deg, #d8c591 0 1px, transparent 1px 12px) 2px center/48px 53% repeat-x;

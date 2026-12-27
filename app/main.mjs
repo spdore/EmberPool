@@ -21,6 +21,7 @@ let g,
   voices = 0
 const panel = $('#settings'),
   meter = $('#fps'),
+  ruler = $('#vernier i'),
   power = $('#power'),
   elev = $('#elevation'),
   spin = $('#spin'),
@@ -171,6 +172,14 @@ function fill(el) {
 }
 $('#volume').value = localStorage.vol ?? 65
 $('#guide').checked = localStorage.guide !== 'false'
+const lockAim=$('#lockAim')
+lockAim.checked=localStorage.lockAim==='true'
+lockAim.onchange=()=>{
+  localStorage.lockAim=lockAim.checked
+  if(!s)return
+  s.lockAim=lockAim.checked
+  s.anchorYaw=s.aim
+}
 const shotView = $('#shotView')
 const views = ['pull', 'stay', 'wide']
 shotView.value = views.includes(localStorage.shotView) ? localStorage.shotView : 'pull'
@@ -211,7 +220,7 @@ $('#coarse').onclick = () => selectMode(false)
 function rotateAim(rad) {
   s.aim += rad
   s.dial = (s.dial + (rad / dragAngle(1, fineMode())) * 0.68) % 48
-  $('#vernier').style.setProperty('--turn', s.dial + 'px')
+  ruler.style.transform = 'translateX(' + s.dial + 'px)'
 }
 $('#vernier').onpointerdown = (e) => {
   if (panel.open || s.phase!=='aim' || e.button!==0) return
@@ -507,6 +516,7 @@ function start(mode) {
     high: 0,
     pull: 0.018,
     guide: $('#guide').checked,
+    lockAim: lockAim.checked,
   }
   resetLens(s)
   $('#cam').classList.remove('active')
@@ -529,10 +539,11 @@ function aim() {
     if (trace(g, direct).hit === hit) a = direct
   }
   s.aim = a
+  s.anchorYaw=a
   s.orbit = 0
   s.power = g.breaking ? (g.t.sn ? 0.47 : 0.94) : 0.44
   s.dial = 0
-  $('#vernier').style.setProperty('--turn', '0px')
+  ruler.style.transform = ''
   showMode()
   displayChalk()
   stage('aim')
@@ -579,6 +590,7 @@ function fire() {
 function view() {
   if (!s || s.phase === 'menu' || s.phase === 'hand') return
   s.top = !s.top
+  s.anchorYaw=s.aim
   drag = null
   $('#cam').classList.toggle('active', s.top)
   $('#cam').setAttribute('aria-pressed',String(s.top))
@@ -796,9 +808,10 @@ window.onpointerup = (e) => {
     const next = angle(p.x - g.cue.x, p.z - g.cue.z)
     if (cos(next - s.aim - s.orbit) < 0.48) s.snap = true
     s.aim = next
+    s.anchorYaw=next
     s.orbit = 0
     s.dial = 0
-    $('#vernier').style.setProperty('--turn', '0px')
+    ruler.style.transform = ''
   }
   drag = null
 }
@@ -892,6 +905,13 @@ window.onkeydown = (e) => {
   keys.add(c)
   if(/^(Digit|Numpad)[1-4]$/.test(c))choose(+c.at(-1))
   if (c === 'KeyF') selectMode(!s.fine)
+  if (c === 'KeyL' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    lockAim.checked=!lockAim.checked
+    lockAim.onchange()
+    $('#toast').textContent=s.lockAim?'瞄准机位已锁定 · 右键仍可环视':'镜头跟随瞄准方向'
+    $('#toast').hidden=false
+    noticeUntil=s.time+1.5
+  }
   if (c === 'KeyC') chalk()
   if (c === 'KeyG' && !net?.active) {
     s.paths=!s.paths

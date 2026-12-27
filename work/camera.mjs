@@ -6,6 +6,38 @@ import { onTable, pick, project, rig, writeCamera } from '../app/engine/camera.m
 
 for(const sn of [false,true]) {
   const name=sn?'snooker':'eight ball'
+  test(name+' locked aim keeps the lens stable without changing the stroke',()=>{
+    const g=new Game(sn),update=rig()
+    const s={phase:'aim',aim:Math.PI-.01,lockAim:true}
+    resetLens(s)
+    const view=()=>{
+      s.snap=true
+      const data=new Float32Array(20)
+      writeCamera(data,update(g,s,1/60,16/9))
+      return data
+    }
+    const first=view()
+    s.aim=-Math.PI+.08
+    assert.deepEqual(view(),first)
+    assert.equal(s.aim,-Math.PI+.08)
+    s.orbit=.15
+    assert.notDeepEqual(view(),first)
+    s.orbit=0
+    s.phase='strike'
+    assert.deepEqual(view(),first)
+    s.phase='aim'
+    s.aim+=.32
+    const turned=view()
+    assert.notDeepEqual(turned,first)
+    assert.equal(s.anchorYaw,s.aim)
+    s.aim+=.02
+    assert.deepEqual(view(),turned)
+    resetLens(s)
+    assert.notDeepEqual(view(),turned)
+    s.lockAim=false
+    s.aim-=.02
+    assert.deepEqual(view(),turned)
+  })
   test(name+' camera clears rails and keeps cue off the controls on every heading',()=>{
     const g=new Game(sn), {w,l,r}=g.t
     const view={width:1920,height:1080}

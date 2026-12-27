@@ -77,9 +77,11 @@ export function zoomMap(s, t, scale, x, y, aspect) {
   limitMap(s, t)
 }
 export function resetLens(s) {
+  s.anchorYaw=s.aim
   Object.assign(s, { orbit: 0, pitch: 0.378, zoom: 1.22, mapX: 0, mapZ: 0, mapZoom: 1, overviewZoom: 1, watchPitch: 1.08, watchYaw: 0, beforeLow:null })
 }
 export function lowLens(s) {
+  s.anchorYaw=s.aim
   if(s.beforeLow){
     const old=s.beforeLow
     s.beforeLow=null
