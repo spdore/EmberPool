@@ -22,7 +22,17 @@ function mesh(name,m,instances=1) {
   const n=m.records?.length||0
   const header=new Uint32Array([count,indices.length,instances,n])
   const parts=[binary(header),binary(data),binary(indices),Buffer.alloc(-indices.byteLength&3)]
-  if(n)parts.push(binary(attributes(m.records)),binary(bounds(m,name==='bottles')))
+  if(n){
+    // Outward rounding applies only to culling boxes. The draw data stays
+    // full precision. Each block packs eight instances into 96 bytes.
+    const boxes=bounds(m,name==='bottles')
+    const fixed=Int16Array.from(boxes,(v,i)=>{
+      const k=(i&8?Math.floor:Math.ceil)(v*2048)
+      if(!Number.isFinite(k)||k<-32768||k>32767)throw Error('Bounds outside room: '+name)
+      return k
+    })
+    parts.push(binary(attributes(m.records)),binary(fixed))
+  }
   add(name,Buffer.concat(parts))
 }
 function stamps(name,s) {add(name,binary(new Float32Array(s)))}

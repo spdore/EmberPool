@@ -20,8 +20,7 @@ typedef struct {
 static Lens lens;
 static void plane(int index,V3 n,V3 eye,double w) {
     double inv=1./sqrt(dot3(n,n));
-    put3(planes+index*4,mul3(n,inv));
-    planes[index*4+3]=(float)((w-dot3(eye,n))*inv+.0001);
+    planes[index]=clip_plane(n.x*inv,n.y*inv,n.z*inv,(w-dot3(eye,n))*inv+.0001);
 }
 static void projection(V3 eye,V3 front,V3 top,double span,double aspect,int ortho,double shift) {
     const double close=.012,far=24.;

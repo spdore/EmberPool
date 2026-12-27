@@ -36,14 +36,19 @@ static Mesh load_mesh(const char *name){
     const uint8_t *vertices=a.p+16,*indices=vertices+h[0]*36;
     const uint8_t *records=indices+ALIGN_SIZE(2*h[1],4);
     const size_t blocks=(h[3]+7)/8;
-    if(records+h[3]*40+blocks*128!=a.p+a.n || pool_cursor+blocks>COUNT(bounds_pool))fatal("Geometry length %s",name);
+    if(records+h[3]*40+blocks*96!=a.p+a.n || pool_cursor+blocks>COUNT(bounds_pool))fatal("Geometry length %s",name);
     m.count=h[1];m.all=h[3]?h[3]:h[2];m.active=m.all;
     m.vb[0]=(D3D12_VERTEX_BUFFER_VIEW){put_static(vertices,h[0]*36),h[0]*36,36};
     m.ib=(D3D12_INDEX_BUFFER_VIEW){put_static(indices,2*h[1]),2*h[1],DXGI_FORMAT_R16_UINT};
     if(h[3]){
         m.items=records;
         m.bounds=bounds_pool+pool_cursor;
-        memcpy(bounds_pool+pool_cursor,records+h[3]*40,blocks*128);
+        for(size_t i=0;i<blocks;i++){
+            int16_t q[48];float row[48];
+            memcpy(q,records+h[3]*40+i*sizeof q,sizeof q);
+            for(int j=0;j<48;j++)row[j]=q[j]*(1.f/2048.f);
+            memcpy(bounds_pool+pool_cursor+i,row,sizeof row);
+        }
         pool_cursor+=blocks;
     }
     return m;
@@ -91,7 +96,7 @@ static void geometry_init(void) {
     CMD(CopyBufferRegion,static_geom,0,upload,0,static_len);
     change(static_geom,COPY_IN,D3D12_RESOURCE_STATE_INDEX_BUFFER|D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
     log_line("Static VB+IB %zu, instance bounds %zu, bottles %d x %d triangles",static_len,
-      pool_cursor*128,geometry.bottles.all,geometry.bottles.count/3);
+      pool_cursor*sizeof(Bounds8),geometry.bottles.all,geometry.bottles.count/3);
 }
 static int use_frustum=1;
 static void visible(Mesh *m) {

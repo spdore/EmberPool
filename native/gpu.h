@@ -89,7 +89,7 @@ static unsigned back_id;
 static unsigned frame_no;
 static Kernel kernel;
 static _Alignas(64) float gpu_data[304];
-static float planes[24];
+static _Alignas(64) ClipPlane planes[6];
 static unsigned calls,triangles,visible_count,uploaded_bytes;
 static unsigned samples=2,coverage=1;
 static int building_scene,method,no_pre,temporal;

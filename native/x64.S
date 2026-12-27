@@ -121,8 +121,9 @@ NAME(ember_has_avx2):
     mov rbx, r9
     ret
 
-/* Test eight world-space bounding spheres at a time. One byte per block,
-   one bit per instance. All six planes must pass. No distance cutoffs. */
+/* Six columns of eight floats per block, one cache line for each axis.
+   Plane records select the farthest corner once per camera. No branches
+   per object, no gather, and one byte of visibility for eight instances. */
 .macro cull_abi
 #ifndef _WIN32
     mov r9, rcx
@@ -132,89 +133,139 @@ NAME(ember_has_avx2):
 #endif
     test r9d,r9d
 .endm
+
+/* Work on two adjacent batches so each broadcast feeds 16 instances.
+   Six independent planes share the constant term replicated by clip_plane.
+   Use the minimum signed distance and one comparison per batch. */
 .p2align 5
 .globl NAME(ember_cull_avx2)
 NAME(ember_cull_avx2):
     cull_abi
     jz .LdoneCull8
+    cmp r9d,2
+    jb .Ltail8
+.p2align 4
 .Lbatch8:
-    xor eax, eax
-    vxorps ymm5,ymm5,ymm5
     vxorps ymm4,ymm4,ymm4
-    vsubps ymm4,ymm4,[rcx+96]
-.Lplane8:
-    vbroadcastss ymm0, DWORD PTR [rdx+rax]
-    vbroadcastss ymm1, DWORD PTR [rdx+rax+4]
-    vbroadcastss ymm2, DWORD PTR [rdx+rax+8]
-    vbroadcastss ymm3, DWORD PTR [rdx+rax+12]
-    vmulps ymm0,ymm0,[rcx]
-    vmulps ymm1,ymm1,[rcx+32]
-    vmulps ymm2,ymm2,[rcx+64]
+    vxorps ymm5,ymm5,ymm5
+    .irp p,0,64,128,192,256,320
+    mov eax,[rdx+\p+16]
+    vbroadcastss ymm0,DWORD PTR [rdx+\p]
+    mov r11d,[rdx+\p+20]
+    vmulps ymm3,ymm0,[rcx+rax+192]
+    vmulps ymm0,ymm0,[rcx+rax]
+    vbroadcastss ymm1,DWORD PTR [rdx+\p+4]
+    mov eax,[rdx+\p+24]
+    vmulps ymm2,ymm1,[rcx+r11+192]
+    vmulps ymm1,ymm1,[rcx+r11]
     vaddps ymm0,ymm0,ymm1
-    vaddps ymm2,ymm2,ymm3
+    vaddps ymm3,ymm3,ymm2
+    vbroadcastss ymm1,DWORD PTR [rdx+\p+8]
+    vmulps ymm2,ymm1,[rcx+rax+192]
+    vmulps ymm1,ymm1,[rcx+rax]
+    vaddps ymm2,ymm2,[rdx+\p+32]
+    vaddps ymm1,ymm1,[rdx+\p+32]
+    vaddps ymm3,ymm3,ymm2
+    vaddps ymm0,ymm0,ymm1
+    vminps ymm5,ymm5,ymm3
+    vminps ymm4,ymm4,ymm0
+    .endr
+    vxorps ymm0,ymm0,ymm0
+    vcmpps ymm4,ymm4,ymm0,17
+    vcmpps ymm5,ymm5,ymm0,17
+    vmovmskps eax,ymm4
+    vmovmskps r10d,ymm5
+    not eax
+    not r10d
+    mov [r8],al
+    mov [r8+1],r10b
+    add r8,2
+    add rcx,384
+    sub r9d,2
+    cmp r9d,2
+    jae .Lbatch8
+    test r9d,r9d
+    jz .LdoneCull8
+.Ltail8:
+    xor r10d,r10d
+    vxorps ymm4,ymm4,ymm4
+.Lplane8:
+    mov eax,[rdx+r10+16]
+    vbroadcastss ymm0,DWORD PTR [rdx+r10]
+    vmulps ymm0,ymm0,[rcx+rax]
+    mov eax,[rdx+r10+20]
+    vbroadcastss ymm1,DWORD PTR [rdx+r10+4]
+    vmulps ymm1,ymm1,[rcx+rax]
+    mov eax,[rdx+r10+24]
+    vbroadcastss ymm2,DWORD PTR [rdx+r10+8]
+    vmulps ymm2,ymm2,[rcx+rax]
+    vaddps ymm0,ymm0,ymm1
+    vaddps ymm2,ymm2,[rdx+r10+32]
     vaddps ymm0,ymm0,ymm2
-    vcmpps ymm0,ymm0,ymm4,17
-    vorps ymm5,ymm5,ymm0
-    add eax,16
-    cmp eax,96
+    vminps ymm4,ymm4,ymm0
+    add r10d,64
+    cmp r10d,384
     jb .Lplane8
-    vmovmskps eax,ymm5
+    vxorps ymm0,ymm0,ymm0
+    vcmpps ymm4,ymm4,ymm0,17
+    vmovmskps eax,ymm4
     not eax
     mov [r8],al
-    inc r8
-    add rcx,128
-    dec r9d
-    jnz .Lbatch8
 .LdoneCull8:
     vzeroupper
     ret
 
+/* Two four-wide halves, no AVX state required. */
 .p2align 5
 .globl NAME(ember_cull_sse2)
 NAME(ember_cull_sse2):
     cull_abi
     jz .LdoneCull4
 .Lbatch4:
-    mov r11d,2
-    xor r10d,r10d
-.Lhalf:
-    xor eax,eax
+    xorps xmm4,xmm4
     xorps xmm5,xmm5
-    movups xmm4,[rcx+96]
-    xorps xmm3,xmm3
-    subps xmm3,xmm4
-    movaps xmm4,xmm3
+    xor r10d,r10d
 .Lplane4:
-    movss xmm0,[rdx+rax]
-    movss xmm1,[rdx+rax+4]
-    movss xmm2,[rdx+rax+8]
-    movss xmm3,[rdx+rax+12]
+    mov eax,[rdx+r10+16]
+    movss xmm0,[rdx+r10]
+    mov r11d,[rdx+r10+20]
     shufps xmm0,xmm0,0
+    movaps xmm3,xmm0
+    mulps xmm0,[rcx+rax]
+    mulps xmm3,[rcx+rax+16]
+    movss xmm1,[rdx+r10+4]
+    mov eax,[rdx+r10+24]
     shufps xmm1,xmm1,0
-    shufps xmm2,xmm2,0
-    shufps xmm3,xmm3,0
-    mulps xmm0,[rcx]
-    mulps xmm1,[rcx+32]
-    mulps xmm2,[rcx+64]
+    movaps xmm2,xmm1
+    mulps xmm1,[rcx+r11]
+    mulps xmm2,[rcx+r11+16]
     addps xmm0,xmm1
-    addps xmm2,xmm3
-    addps xmm0,xmm2
-    cmpltps xmm0,xmm4
-    orps xmm5,xmm0
-    add eax,16
-    cmp eax,96
+    addps xmm3,xmm2
+    movss xmm1,[rdx+r10+8]
+    shufps xmm1,xmm1,0
+    movaps xmm2,xmm1
+    mulps xmm1,[rcx+rax]
+    mulps xmm2,[rcx+rax+16]
+    addps xmm1,[rdx+r10+32]
+    addps xmm2,[rdx+r10+32]
+    addps xmm0,xmm1
+    addps xmm3,xmm2
+    minps xmm4,xmm0
+    minps xmm5,xmm3
+    add r10d,64
+    cmp r10d,384
     jb .Lplane4
-    movmskps eax,xmm5
-    shl eax,4
-    shr r10d,4
-    or r10d,eax
-    add rcx,16
-    dec r11d
-    jnz .Lhalf
-    not r10d
-    mov [r8],r10b
+    xorps xmm0,xmm0
+    cmpltps xmm4,xmm0
+    cmpltps xmm5,xmm0
+    movmskps eax,xmm4
+    movmskps r10d,xmm5
+    shl r10d,4
+    or eax,r10d
+    not eax
+    mov [r8],al
     inc r8
-    add rcx,96
+    add rcx,192
     dec r9d
     jnz .Lbatch4
 .LdoneCull4:

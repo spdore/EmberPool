@@ -24,7 +24,7 @@ static float randf(void){
     return (float)(int32_t)seed/2147483648.f;
 }
 static Bounds8 blocks[260];
-static float planes[24];
+static ClipPlane planes[6];
 static uint8_t visible[260],ref[260];
 static void compare(Kernel k){
     seed=780322;
@@ -45,13 +45,17 @@ static void compare(Kernel k){
         assert(!!k.pairs(&p,n,dia*dia)==pairs_ref(&p,n,dia*dia));
     }
     for(unsigned i=0;i<260;i++)for(int j=0;j<8;j++){
-        blocks[i].x[j]=randf()*4;
-        blocks[i].y[j]=randf()*3;
-        blocks[i].z[j]=randf()*5;
-        blocks[i].r[j]=fabsf(randf());
+        float x=randf()*4,y=randf()*3,z=randf()*5;
+        float a=fabsf(randf()),b=fabsf(randf()),c=fabsf(randf());
+        blocks[i].x[0][j]=x+a;blocks[i].x[1][j]=x-a;
+        blocks[i].y[0][j]=y+b;blocks[i].y[1][j]=y-b;
+        blocks[i].z[0][j]=z+c;blocks[i].z[1][j]=z-c;
     }
     for(int t=0;t<2500;t++){
-        for(int j=0;j<24;j++)planes[j]=randf();
+        for(int j=0;j<6;j++){
+            float x=randf(),y=randf(),z=randf(),d=randf();
+            planes[j]=clip_plane(t%7?x:0.f,t%11?y:0.f,t%13?z:0.f,t%17?d:0.f);
+        }
         unsigned n=t%261;
         memset(ref,42,sizeof ref);
         memset(visible,42,sizeof visible);

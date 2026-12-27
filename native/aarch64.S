@@ -52,15 +52,17 @@ ember_cull_neon:
     uxtl v16.4s, v16.4h
 1:  mov w4, #2
     mov w5, wzr
-2:  ldr q0, [x0]
-    ldr q1, [x0, #32]
-    ldr q2, [x0, #64]
-    ldr q3, [x0, #96]
-    fneg v3.4s, v3.4s
+2:  movi v3.4s, #0
     movi v4.4s, #0
     mov x6, x1
     mov w7, #6
-3:  ld4r {v20.4s-v23.4s}, [x6], #16
+3:  ldp w9, w10, [x6, #16]
+    ldr w11, [x6, #24]
+    ld4r {v20.4s-v23.4s}, [x6]
+    add x6, x6, #64
+    ldr q0, [x0, x9]
+    ldr q1, [x0, x10]
+    ldr q2, [x0, x11]
     fmul v20.4s, v20.4s, v0.4s
     fmul v21.4s, v21.4s, v1.4s
     fmul v22.4s, v22.4s, v2.4s
@@ -80,7 +82,7 @@ ember_cull_neon:
     subs w4, w4, #1
     b.ne 2b
     strb w5, [x2], #1
-    add x0, x0, #96
+    add x0, x0, #160
     subs w3, w3, #1
     b.ne 1b
 5:  ret

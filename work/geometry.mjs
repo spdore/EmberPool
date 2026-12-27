@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { buildTable } from '../app/engine/table.mjs'
 import { buildRoom, bottleProfile } from '../app/engine/room.mjs'
 import { attributes, recordSize } from '../app/engine/instances.mjs'
-import { frustum, visibleSet } from '../app/engine/bounds.mjs'
+import { bounds, frustum, visibleSet } from '../app/engine/bounds.mjs'
 import { projection, writeCamera, project } from '../app/engine/camera.mjs'
 import { stride } from '../app/engine/mesh.mjs'
 import { table } from '../app/game.mjs'
@@ -47,6 +47,46 @@ test('culling keeps partial meshes, depth bounds and glass order across batch ch
   check(.1,[0,1,3,7,8,9])
   check(10,[])
   check(0,[0,1,2,3,7,8,9])
+})
+
+test('room bounds enclose every instanced vertex after deformation',()=>{
+  const room=buildRoom()
+  let vertices=0
+  for(const mesh of [...room.shell,...room.glass,room.boards,room.cellar]){
+    const bottles=mesh===room.cellar,v=bounds(mesh,bottles)
+    for(let i=0;i<mesh.records.length;i++){
+      const j=(i>>3)*48+(i&7)
+      const [x,y,z,kind,a,b,c,r]=mesh.records[i]
+      for(let k=0;k<mesh.count;k++){
+        let u=mesh.pos[9*k],h=mesh.pos[9*k+1],w=mesh.pos[9*k+2]
+        const nx=mesh.normal[18*k+6]/32767,ny=mesh.normal[18*k+7]/32767,nz=mesh.normal[18*k+8]/32767
+        if(bottles){
+          const scale=h<.69?a:.04
+          if(h>.5 && h<.8)h+=c-.62
+          h*=b
+          const rotated=scale*(u*kind-w*r)
+          w=scale*(w*kind+u*r)
+          u=rotated
+        }else if(kind===1){
+          u=Math.sign(u)*(a-r)+r*nx
+          h=Math.sign(h)*(b-r)+r*ny
+          w=Math.sign(w)*(c-r)+r*nz
+        }else if(kind===2){
+          const scale=a+(c-a)*h
+          u*=scale;w*=scale;h*=b
+        }else if(kind===3){
+          u=a*(u-.25*nx)+b*nx
+          h=a*(h-.25*ny)+b*ny
+          w=a*(w-.25*nz)+b*nz
+        }
+        assert(x+u<=v[j] && x+u>=v[j+8])
+        assert(y+h<=v[j+16] && y+h>=v[j+24])
+        assert(z+w<=v[j+32] && z+w>=v[j+40])
+        vertices++
+      }
+    }
+  }
+  assert(vertices>100000)
 })
 
 function checkMesh(mesh) {

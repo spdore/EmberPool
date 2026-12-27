@@ -12,14 +12,25 @@ typedef struct {
     double z[32];
 } Positions;
 typedef struct {
-    _Alignas(64) float x[8];
-    float y[8], z[8], r[8];
+    _Alignas(64) float x[2][8];
+    float y[2][8],z[2][8];
 } Bounds8;
+typedef struct {
+    _Alignas(64) float c[4];
+    uint32_t x,y,z,pad;
+    float w[8];
+} ClipPlane;
+static inline ClipPlane clip_plane(float x,float y,float z,float w){
+    // Byte offsets to the three supporting coordinates. Shared by all
+    // batches for a view, with no sign branches in the inner loop.
+    return (ClipPlane){{x,y,z,w},x<0.f?32:0,y<0.f?96:64,z<0.f?160:128,0,{w,w,w,w,w,w,w,w}};
+}
 _Static_assert(offsetof(Positions,z)==256 && sizeof(Positions)==512, "positions ABI");
-_Static_assert(offsetof(Bounds8,r)==96 && sizeof(Bounds8)==128, "bounds ABI");
+_Static_assert(offsetof(Bounds8,z)==128 && sizeof(Bounds8)==192, "bounds ABI");
+_Static_assert(offsetof(ClipPlane,x)==16 && offsetof(ClipPlane,w)==32 && sizeof(ClipPlane)==64, "plane ABI");
 
 typedef int (*Pairs)(const Positions*,unsigned,double);
-typedef void (*Cull)(const Bounds8*,const float*,uint8_t*,unsigned);
+typedef void (*Cull)(const Bounds8*,const ClipPlane*,uint8_t*,unsigned);
 typedef struct {Pairs pairs; Cull cull; const char *name;} Kernel;
 static inline void hidden_slot(Positions *p,unsigned i) {
     p->x[i]=512.+i;
@@ -35,13 +46,14 @@ static int pairs_ref(const Positions *p,unsigned n,double d2) {
     }
     return 0;
 }
-static void cull_ref(const Bounds8 *b,const float *planes,uint8_t *visible,unsigned n) {
+static void cull_ref(const Bounds8 *b,const ClipPlane *planes,uint8_t *visible,unsigned n) {
     for(unsigned i=0;i<n;i++){
         unsigned bits=255;
-        for(unsigned j=0;j<8;j++)for(unsigned k=0;k<24;k+=4) {
-            const float *p=planes+k;
-            float dist=(b[i].x[j]*p[0]+b[i].y[j]*p[1])+(b[i].z[j]*p[2]+p[3]);
-            if(dist < -b[i].r[j])bits &= ~(1u<<j);
+        for(unsigned j=0;j<8;j++)for(unsigned k=0;k<6;k++) {
+            const float *p=planes[k].c;
+            float x=b[i].x[p[0]<0][j],y=b[i].y[p[1]<0][j],z=b[i].z[p[2]<0][j];
+            float dist=(x*p[0]+y*p[1])+(z*p[2]+p[3]);
+            if(dist<0.f)bits&=~(1u<<j);
         }
         visible[i]=(uint8_t)bits;
     }
@@ -50,11 +62,11 @@ static void cull_ref(const Bounds8 *b,const float *planes,uint8_t *visible,unsig
 int ember_pairs_sse2(const Positions*,unsigned,double);
 int ember_pairs_avx2(const Positions*,unsigned,double);
 int ember_has_avx2(void);
-void ember_cull_sse2(const Bounds8*,const float*,uint8_t*,unsigned);
-void ember_cull_avx2(const Bounds8*,const float*,uint8_t*,unsigned);
+void ember_cull_sse2(const Bounds8*,const ClipPlane*,uint8_t*,unsigned);
+void ember_cull_avx2(const Bounds8*,const ClipPlane*,uint8_t*,unsigned);
 #elif defined(__aarch64__)
 int ember_pairs_neon(const Positions*,unsigned,double);
-void ember_cull_neon(const Bounds8*,const float*,uint8_t*,unsigned);
+void ember_cull_neon(const Bounds8*,const ClipPlane*,uint8_t*,unsigned);
 #endif
 static Kernel select_kernel(int level) {
     if(level<=0)return (Kernel){pairs_ref,cull_ref,"reference"};
