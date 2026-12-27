@@ -26,14 +26,15 @@ const green=[linearColor(0x0e605b),linearColor(0x217149)]
 function uploadRoom(){
   const r=buildRoom(), upload=m=>geometry(gl,m)
   return {shell:r.shell.map(upload),glass:r.glass.map(upload),boards:upload(r.boards),
-    paper:upload(r.paper),cellar:geometry(gl,r.cellar,1,true),halos:sprites(gl,r.halos),
+    paper:upload(r.paper),cellar:geometry(gl,r.cellar,1,'bottle'),halos:sprites(gl,r.halos),
     shades:sprites(gl,r.shadows),overhead:upload(r.overhead),bottles:r.bottles}
 }
 function uploadTable(t){
   if(!decks.has(t.sn)) {
     const {bed,rails,frame,signs,shades}=buildTable(t)
-    decks.set(t.sn,{bed:geometry(gl,bed,4),rails:geometry(gl,rails,4),
-      frame:geometry(gl,frame,4),signs:geometry(gl,signs),shades:sprites(gl,shades)})
+    const quarter=m=>geometry(gl,m,4,'solid')
+    decks.set(t.sn,{bed:quarter(bed),rails:quarter(rails),
+      frame:quarter(frame),signs:geometry(gl,signs),shades:sprites(gl,shades)})
   }
   return decks.get(t.sn)
 }
@@ -131,7 +132,7 @@ async function prepare() {
   room=uploadRoom()
   paths=pathBuffer(gl)
   rubTip=chalkAction(gl,gpu)
-  cue=geometry(gl,buildCue())
+  cue=geometry(gl,buildCue(),1,'solid')
   const {image,update,crestReady}=await bake
   tex=loadSurfaces(gl,image)
   programs={}

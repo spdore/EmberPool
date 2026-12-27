@@ -39,12 +39,15 @@ static Mesh load_mesh(const char *name){
     if(a.n<16)fatal("Missing geometry %s",name);
     memcpy(h,a.p,16);
     if(h[0]>65535 || h[1]>1000000 || h[3]>1024)fatal("Invalid geometry %s",name);
-    const uint8_t *vertices=a.p+16,*indices=vertices+h[0]*36;
+    unsigned stride=h[2]>>16;
+    if(!stride)stride=36;
+    if(stride!=20 && stride!=28 && stride!=36)fatal("Invalid stride %s",name);
+    const uint8_t *vertices=a.p+16,*indices=vertices+h[0]*stride;
     const uint8_t *records=indices+ALIGN_SIZE(2*h[1],4);
     const size_t blocks=(h[3]+7)/8;
     if(records+h[3]*40+blocks*96!=a.p+a.n || pool_cursor+blocks>COUNT(bounds_pool))fatal("Geometry length %s",name);
-    m.count=h[1];m.all=h[3]?h[3]:h[2];m.active=m.all;
-    m.vb[0]=(D3D12_VERTEX_BUFFER_VIEW){put_static(vertices,h[0]*36),h[0]*36,36};
+    m.count=h[1];m.all=h[3]?h[3]:h[2]&65535u;m.active=m.all;
+    m.vb[0]=(D3D12_VERTEX_BUFFER_VIEW){put_static(vertices,h[0]*stride),h[0]*stride,stride};
     m.ib=(D3D12_INDEX_BUFFER_VIEW){put_static(indices,2*h[1]),2*h[1],DXGI_FORMAT_R16_UINT};
     if(h[3]){
         m.items=records;

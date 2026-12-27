@@ -28,9 +28,11 @@ function transform(src,mode){
   const dst=Buffer.from(src)
   if(mode===1){
     const n=src.readUInt32LE(0),indices=src.readUInt32LE(4),items=src.readUInt32LE(12)
-    const at=16+36*n,inst=at+((2*indices+3)&~3)
+    const stride=src.readUInt16LE(10)||36
+    if(![20,28,36].includes(stride))throw Error('Vertex stride')
+    const at=16+stride*n,inst=at+((2*indices+3)&~3)
     if(inst+40*items+96*Math.ceil(items/8)!==src.length)throw Error('Mesh data length')
-    columns(dst,src,16,n,36)
+    columns(dst,src,16,n,stride)
     differences(dst,src,at,indices)
     columns(dst,src,inst,items,40)
   }else if(mode===2)differences(dst,src,0,src.length/2)

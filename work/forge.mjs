@@ -10,6 +10,7 @@ import { table } from '../app/game.mjs'
 import { sessions, arrange } from '../app/sessions.mjs'
 import { packNative } from './native-pack.mjs'
 import { textureFile } from './raster-cache.mjs'
+import { packedGeometry } from '../app/engine/vertices.mjs'
 
 const out='work/native'
 fs.mkdirSync(out,{recursive:true})
@@ -49,11 +50,14 @@ for(let i=0;i<sessions.length;i++){
 fs.writeFileSync(out+'/setlist.h','static const wchar_t *const setlist[]={'+names.join(',')+'};\n')
 for(const [key,pcm] of Object.entries(JSON.parse(fs.readFileSync('online/impacts.json','utf8'))))
   add('fx-'+key,Buffer.from(pcm,'base64'),2)
-function mesh(name,m,instances=1) {
-  const {data,indices,count}=m.finish()
-  if(indices.BYTES_PER_ELEMENT!==2)throw Error('16 bit index budget: '+name)
+let originalBytes=0,packedBytes=0
+function mesh(name,m,instances=1,kind='full') {
+  const geometry=m.finish()
+  const {data,indices,count,stride}=packedGeometry(geometry,kind)
+  originalBytes+=geometry.data.byteLength
+  packedBytes+=data.byteLength
   const n=m.records?.length||0
-  const header=new Uint32Array([count,indices.length,instances,n])
+  const header=new Uint32Array([count,indices.length,(stride<<16)|instances,n])
   const parts=[binary(header),binary(data),binary(indices),Buffer.alloc(-indices.byteLength&3)]
   if(n){
     // Outward rounding applies only to culling boxes. The draw data stays
@@ -70,21 +74,24 @@ function mesh(name,m,instances=1) {
 }
 function stamps(name,s) {add(name,binary(new Float32Array(s)))}
 const room=buildRoom()
-for(const name of ['shell','glass'])room[name].forEach((m,k)=>mesh(name+k,m))
+for(const name of ['shell','glass'])room[name].forEach((m,k)=>mesh(name+k,m,1,'model'))
 mesh('bottles',room.cellar)
-for(const name of ['boards','paper','overhead'])mesh(name,room[name])
+mesh('boards',room.boards,1,'model')
+for(const name of ['paper','overhead'])mesh(name,room[name])
 stamps('roomShades',room.shadows)
 stamps('glow',room.halos)
-mesh('cue',buildCue())
+mesh('cue',buildCue(),1,'solid')
 const chalk=chalkMeshes()
 mesh('block',chalk.block)
 mesh('tip',chalk.cue)
 for(const sn of [0,1]){
   const t=table(!!sn)
   const deck=buildTable(t)
-  for(const name of ['bed','rails','frame','signs'])mesh(name+sn,deck[name],name==='signs'?1:4)
+  for(const name of ['bed','rails','frame'])mesh(name+sn,deck[name],4,'solid')
+  mesh('signs'+sn,deck.signs)
   stamps('deckShades'+sn,deck.shades)
 }
+console.log('Vertex streams:',originalBytes,'->',packedBytes,'bytes')
 const shaders=fs.readFileSync(out+'/entries.txt','ascii').trim().split(/\s+/).map(n=>n+'.cso').sort()
 if(!shaders.length)throw Error('Compile native shaders first')
 for(const name of shaders)add(name.slice(0,-4),fs.readFileSync(out+'/shaders/'+name))

@@ -195,10 +195,11 @@ try{
       const params={mode,action,count:action==='roll'?57:action==='gallery'?13:6,offset:action==='gallery'?4:0}
       row.pixels=error(await original.grab(params),await current.grab(params))
       console.log('  RGB',row.pixels)
+      if(row.pixels.changed)process.exitCode=2
     }
     writeFileSync('work/reports/webgl-'+width+'x'+height+'.json',JSON.stringify(report,null,2))
     console.log(mode,action,baseMs.toFixed(2),'->',currentMs.toFixed(2),'ms',percent.toFixed(1)+'%')
-    if(percent>0)process.exitCode=1
+    if(percent>0 && !process.exitCode)process.exitCode=1
   }
 }finally{
   await browser.close()

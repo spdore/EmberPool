@@ -1,6 +1,6 @@
 #ifndef EMBER_PIPELINE_H
 #define EMBER_PIPELINE_H
-enum InputKind {EMPTY,MESH,INSTANCED,STAMPS};
+enum InputKind {EMPTY,MESH,INSTANCED,STAMPS,SOLID,MODEL};
 enum ZMode {Z_NONE,Z_ALL,Z_MATCH,Z_FRONT,Z_READ};
 #undef OPAQUE
 enum Blend {OPAQUE,ALPHA,ADD,LIGHTLESS};
@@ -22,6 +22,7 @@ typedef struct {
 } PipelineJob;
 typedef struct {
     PipelineJob recipe[PASS_COUNT];
+    D3D12_INPUT_ELEMENT_DESC model[6],solid[4];
     unsigned count;
     LONG next;
 } PipelineBatch;
@@ -54,6 +55,20 @@ static void make_pipe(PipelineBatch *batch,enum Pass id,const char *vert,const c
     }
     if(layout==STAMPS)d.InputLayout=(D3D12_INPUT_LAYOUT_DESC){stamps,2};
     if(layout==INSTANCED || layout==MESH)d.InputLayout=(D3D12_INPUT_LAYOUT_DESC){mesh,layout==MESH?5:9};
+    if(layout==MODEL){
+        // Position/normal at stride 20, all material fields per instance.
+        memcpy(batch->model,mesh,2*sizeof *mesh);
+        memcpy(batch->model+2,mesh+5,4*sizeof *mesh);
+        d.InputLayout=(D3D12_INPUT_LAYOUT_DESC){batch->model,6};
+    }
+    if(layout==SOLID){
+        // Procedural coordinates. Pigment and finish follow the normal.
+        memcpy(batch->solid,mesh,2*sizeof *mesh);
+        memcpy(batch->solid+2,mesh+3,2*sizeof *mesh);
+        batch->solid[2].AlignedByteOffset=20;
+        batch->solid[3].AlignedByteOffset=24;
+        d.InputLayout=(D3D12_INPUT_LAYOUT_DESC){batch->solid,4};
+    }
     d.RasterizerState=(D3D12_RASTERIZER_DESC){.FillMode=D3D12_FILL_MODE_SOLID,.CullMode=cull?D3D12_CULL_MODE_BACK:D3D12_CULL_MODE_NONE,
         .FrontCounterClockwise=TRUE,.DepthClipEnable=TRUE};
     d.BlendState.RenderTarget[0]=(D3D12_RENDER_TARGET_BLEND_DESC){
@@ -124,23 +139,23 @@ static void pipelines_init(void) {
     if(keep_backbuffers)make_pipe(&batch,TILE_RESOLVE,"vs_tile","ps_resolve_tile",STAMPS,0,Z_NONE,OPAQUE,RGBA);
     make_pipe(&batch,RESTORE,"vs_tile","ps_restore",STAMPS,0,Z_ALL,OPAQUE,HDR);
     if(coverage==1)make_pipe(&batch,RESTORE_COLOR,"vs_tile","ps_restore_color",STAMPS,0,Z_NONE,OPAQUE,HDR);
-    make_pipe(&batch,FLOOR,"vs_inst","ps_floor",INSTANCED,1,Z_FRONT,OPAQUE,HDR);
-    make_pipe(&batch,DEPTH_ONLY,"vs_depth",NULL,INSTANCED,1,Z_FRONT,LIGHTLESS,HDR);
-    make_pipe(&batch,LOUNGE,"vs_inst","ps_lounge",INSTANCED,1,Z_MATCH,OPAQUE,HDR);
+    make_pipe(&batch,FLOOR,"vs_inst","ps_floor",MODEL,1,Z_FRONT,OPAQUE,HDR);
+    make_pipe(&batch,DEPTH_ONLY,"vs_depth",NULL,MODEL,1,Z_FRONT,LIGHTLESS,HDR);
+    make_pipe(&batch,LOUNGE,"vs_inst","ps_lounge",MODEL,1,Z_MATCH,OPAQUE,HDR);
     if(!no_pre){
-        make_pipe(&batch,WALL_PLAIN,"vs_inst","ps_plain",INSTANCED,1,Z_MATCH,OPAQUE,HDR);
-        make_pipe(&batch,WALL_WOOD,"vs_inst","ps_wood",INSTANCED,1,Z_MATCH,OPAQUE,HDR);
-        make_pipe(&batch,WALL_LAMP,"vs_inst","ps_lamp",INSTANCED,1,Z_MATCH,OPAQUE,HDR);
+        make_pipe(&batch,WALL_PLAIN,"vs_inst","ps_plain",MODEL,1,Z_MATCH,OPAQUE,HDR);
+        make_pipe(&batch,WALL_WOOD,"vs_inst","ps_wood",MODEL,1,Z_MATCH,OPAQUE,HDR);
+        make_pipe(&batch,WALL_LAMP,"vs_inst","ps_lamp",MODEL,1,Z_MATCH,OPAQUE,HDR);
     }
-    make_pipe(&batch,GLASS,"vs_inst","ps_glass",INSTANCED,1,Z_READ,ALPHA,HDR);
+    make_pipe(&batch,GLASS,"vs_inst","ps_glass",MODEL,1,Z_READ,ALPHA,HDR);
     make_pipe(&batch,BOTTLE,"vs_bottle","ps_bottle",INSTANCED,1,Z_FRONT,OPAQUE,HDR);
     make_pipe(&batch,ART,"vs_fixed","ps_art",MESH,1,Z_READ,ALPHA,HDR);
     make_pipe(&batch,FIXTURE,"vs_fixed","ps_frame",MESH,1,Z_FRONT,OPAQUE,HDR);
-    make_pipe(&batch,FRAME,"vs_quarter","ps_frame",MESH,0,Z_FRONT,OPAQUE,HDR);
-    make_pipe(&batch,BED,"vs_quarter","ps_bed",MESH,0,Z_FRONT,OPAQUE,HDR);
-    make_pipe(&batch,RAILS,"vs_quarter","ps_rails",MESH,0,Z_FRONT,OPAQUE,HDR);
-    make_pipe(&batch,SHAFT,"vs_quarter","ps_shaft",MESH,0,Z_MATCH,ALPHA,HDR);
-    make_pipe(&batch,CUE,"vs_cue","ps_cue",MESH,1,Z_READ,ALPHA,HDR);
+    make_pipe(&batch,FRAME,"vs_quarter","ps_frame",SOLID,0,Z_FRONT,OPAQUE,HDR);
+    make_pipe(&batch,BED,"vs_quarter","ps_bed",SOLID,0,Z_FRONT,OPAQUE,HDR);
+    make_pipe(&batch,RAILS,"vs_quarter","ps_rails",SOLID,0,Z_FRONT,OPAQUE,HDR);
+    make_pipe(&batch,SHAFT,"vs_quarter","ps_shaft",SOLID,0,Z_MATCH,ALPHA,HDR);
+    make_pipe(&batch,CUE,"vs_cue","ps_cue",SOLID,1,Z_READ,ALPHA,HDR);
     make_pipe(&batch,BALL,"vs_ball","ps_ball",EMPTY,0,Z_FRONT,OPAQUE,HDR);
     make_pipe(&batch,CONTACT,"vs_contact","ps_contact",EMPTY,0,Z_READ,ALPHA,HDR);
     make_pipe(&batch,STAMP,"vs_stamp",temporal?"ps_stamp":"ps_stamp_disc",STAMPS,0,Z_READ,ALPHA,HDR);

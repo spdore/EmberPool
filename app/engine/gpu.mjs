@@ -1,4 +1,5 @@
 import { stride } from './mesh.mjs'
+import { packedGeometry } from './vertices.mjs'
 import { attributes, recordSize } from './instances.mjs'
 import { visibleSet } from './bounds.mjs'
 
@@ -87,8 +88,12 @@ function instanceBatch(gl,mesh,buffer,bottles) {
   }
 }
 
-export function geometry(gl,mesh,instances=1,bottles=false) {
-  const {data,indices,count}=mesh.finish()
+export function geometry(gl,mesh,instances=1,layout='full') {
+  const source=mesh.finish()
+  const bottles=layout==='bottle'
+  const kind=mesh.records&&!bottles?'model':layout==='solid'?'solid':'full'
+  const packed=source.count<=65535?packedGeometry(source,kind):source
+  const {data,indices,count}=packed,pitch=packed.stride||stride
   const vao=gl.createVertexArray()
   const buffers=[]
   function upload(target,bytes){
@@ -99,11 +104,13 @@ export function geometry(gl,mesh,instances=1,bottles=false) {
   }
   gl.bindVertexArray(vao)
   upload(gl.ARRAY_BUFFER,data)
-  attribute(gl,0,3,gl.FLOAT,false,stride,0)
-  attribute(gl,1,3,gl.SHORT,true,stride,12)
-  attribute(gl,2,2,gl.FLOAT,false,stride,20)
-  attribute(gl,3,4,gl.UNSIGNED_BYTE,true,stride,28)
-  attribute(gl,4,4,gl.UNSIGNED_BYTE,false,stride,32)
+  attribute(gl,0,3,gl.FLOAT,false,pitch,0)
+  attribute(gl,1,3,gl.SHORT,true,pitch,12)
+  if(pitch===36)attribute(gl,2,2,gl.FLOAT,false,pitch,20)
+  if(pitch>=28){
+    attribute(gl,3,4,gl.UNSIGNED_BYTE,true,pitch,pitch-8)
+    attribute(gl,4,4,gl.UNSIGNED_BYTE,false,pitch,pitch-4)
+  }
   let cull
   if(mesh.records){
     instances=mesh.records.length

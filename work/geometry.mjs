@@ -7,6 +7,9 @@ import { bounds, frustum, visibleSet } from '../app/engine/bounds.mjs'
 import { projection, writeCamera, project } from '../app/engine/camera.mjs'
 import { stride } from '../app/engine/mesh.mjs'
 import { table } from '../app/game.mjs'
+import {packedGeometry} from '../app/engine/vertices.mjs'
+import {buildCue} from '../app/engine/cue.mjs'
+import {chalkMeshes} from '../app/chalk.mjs'
 
 test('frustum agrees with the shifted perspective and orthographic projections',()=>{
   const view=new Float32Array(20),planes=new Float32Array(24)
@@ -170,3 +173,49 @@ for(const sn of [false,true]){
     assert(Math.abs(area*4-ideal)<.00003)
   })
 }
+
+test('native and web vertex layouts reuse only identical attributes and preserve all triangle corners',()=>{
+  let before=0,after=0,triangles=0
+  function check(mesh,kind){
+    const old=mesh.finish(),packed=packedGeometry(old,kind)
+    assert.equal(packed.indices.length,old.indices.length)
+    assert.equal(packed.stride,{model:20,solid:28,full:36}[kind])
+    assert.ok(packed.count<=old.count)
+    before+=old.data.byteLength
+    after+=packed.data.byteLength
+    triangles+=old.indices.length/3
+    for(let i=0;i<old.indices.length;i++){
+      const previous=old.indices[i]*36,current=packed.indices[i]*packed.stride
+      assert.ok(packed.indices[i]<packed.count)
+      for(let j=0;j<packed.stride;j++){
+        const offset=kind==='solid'&&j>=20?8:0
+        assert.equal(packed.data[current+j],old.data[previous+j+offset])
+      }
+    }
+  }
+  const room=buildRoom()
+  for(const model of [...room.shell,...room.glass,room.boards])check(model,'model')
+  for(const fixed of [room.paper,room.overhead,room.cellar])check(fixed,'full')
+  for(const sn of [false,true]){
+    const {bed,rails,frame,signs}=buildTable(table(sn))
+    for(const quarter of [bed,rails,frame])check(quarter,'solid')
+    check(signs,'full')
+  }
+  check(buildCue(),'solid')
+  const chalk=chalkMeshes()
+  check(chalk.block,'full')
+  check(chalk.cue,'full')
+  assert.ok(triangles>50000)
+  assert.ok(after<before*.7)
+})
+test('vertex identity includes signed zero, material and UV seams when used',()=>{
+  const data=new Uint8Array(36*4),indices=Uint16Array.of(0,1,2,0,2,3)
+  data[36+3]=128
+  data[72+20]=8
+  data[108+33]=9
+  const m={data,indices,count:4}
+  assert.equal(packedGeometry(m,'model').count,2)
+  assert.equal(packedGeometry(m,'solid').count,3)
+  assert.equal(packedGeometry(m,'full').count,4)
+  assert.throws(()=>packedGeometry({...m,indices:Uint16Array.of(4)},'full'))
+})

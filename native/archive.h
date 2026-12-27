@@ -116,10 +116,13 @@ static int unpack_fields(uint8_t *dst,const uint8_t *src,size_t bytes,unsigned l
     if(layout==1){
         if(bytes<16)return 0;
         size_t vertices=word32(src),indices=word32(src+4),items=word32(src+12);
-        size_t at=16+36*vertices,inst=at+((indices*2+3)&~(size_t)3);
+        unsigned stride=word16(src+10);
+        if(!stride)stride=36;
+        if(stride!=20 && stride!=28 && stride!=36)return 0;
+        size_t at=16+stride*vertices,inst=at+((indices*2+3)&~(size_t)3);
         if(vertices>65535||indices>1000000||items>1024||inst+items*40+96*((items+7)/8)!=bytes)return 0;
         memcpy(dst,src,16);
-        interleave(dst+16,src+16,vertices,36);
+        interleave(dst+16,src+16,vertices,stride);
         restore_delta(dst+at,src+at,indices,2);
         memcpy(dst+at+indices*2,src+at+indices*2,bytes-at-indices*2);
         interleave(dst+inst,src+inst,items,40);
