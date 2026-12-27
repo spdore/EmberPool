@@ -11,12 +11,14 @@ const count=Number(env.BENCH_PAIRS||4),seconds=Number(env.BENCH_SECONDS||3)
 const modes=(env.GAME_MODES||'eight,sn').split(',')
 const actions=(env.GAME_ACTIONS||'steady,aim,orbit,low,map,roll,skill,pull,menu').split(',')
 const size=env.BENCH_RES
+const fixed=Number(env.BENCH_FRAMES||0),hud=env.BENCH_HUD==='1'
+assert(Number.isInteger(fixed) && fixed>=0 && fixed<=250000 && (!fixed || seconds<=fixed*.1))
 assert(count>0 && Number.isInteger(count) && count%2===0,'Choose an even pair count')
 assert(Number.isFinite(seconds) && seconds>=.25 && seconds<=90)
 assert(modes.every(m=>['eight','sn'].includes(m)))
 assert(actions.every(a=>['steady','aim','orbit','low','map','roll','skill','pull','menu','curve','chalk','place'].includes(a)))
 assert(!size||/^\d+x\d+$/.test(size))
-const report={base:basename(base),candidate:basename(candidate),count,seconds,samples:[],rows:[]}
+const report={base:basename(base),candidate:basename(candidate),count,seconds,fixed,hud,samples:[],rows:[]}
 const path='work/reports/native-paired.json'
 mkdirSync('work/reports',{recursive:true})
 mkdirSync('work/native',{recursive:true})
@@ -32,9 +34,13 @@ function measure(binary,mode,scenes,round,build){
   const args=['--test','--bench','--seconds='+seconds,'--scenes='+scenes.join(',')]
   if(mode==='sn')args.push('--sn')
   if(size)args.push('--size='+size)
-  execFileSync(resolve(binary),args,{windowsHide:true,timeout:120000+scenes.length*(seconds+6)*1000})
+  if(fixed)args.push('--frames='+fixed)
+  if(hud)args.push('--hud')
+  execFileSync(resolve(binary),args,{windowsHide:true,timeout:120000+scenes.length*(Math.max(fixed/20,seconds)+6)*1000})
   const after=gpu()
   const log=readFileSync('work/reports/native.log','utf8')
+  if(fixed)assert.ok(log.includes('Fixed trace: '+fixed+' frames,'))
+  assert.equal(log.includes('HUD atlas'),hud,'Check both builds support the requested interface')
   const match=log.match(/Output (\d+) x (\d+), internal (\d+) x (\d+) x(\d+), HDR format (\d+) \+ D32F/)
   assert(match,'Missing quality settings')
   const [w,h,iw,ih,msaa,hdr]=match.slice(1).map(Number)
@@ -45,7 +51,7 @@ function measure(binary,mode,scenes,round,build){
   assert.deepEqual(settings,report.settings)
   const rows=[...log.matchAll(pattern)].map(([,action,...fields])=>{
     const [fps,frames,elapsed,p50,p95,p99,over1ms,best1s,hits,draws]=fields.map(Number)
-    assert(frames>0 && frames===draws && elapsed>=seconds-.002)
+    assert(frames>0 && frames===draws && (fixed?frames===fixed:elapsed>=seconds-.002))
     return {action,fps,frames,elapsed,p50,p95,p99,over1ms,best1s,hits}
   })
   assert.deepEqual(rows.map(x=>x.action).sort(),[...scenes].sort(),'Incomplete native run')

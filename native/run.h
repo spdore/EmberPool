@@ -43,7 +43,7 @@ static void photograph(int scene,int sn,const wchar_t *tag){
     swprintf(name,COUNT(name),L"work/native/%ls%ls%hs.bmp",tag,sn?L"sn-":L"",cases[scene]);
     capture_screen(name);
 }
-static void benchmark(int scene,int sn,int profile,double seconds){
+static void benchmark(int scene,int sn,int profile,double seconds,unsigned fixed){
     prepare(scene,sn);
     double start=now(),prev=start;
     do{
@@ -53,6 +53,13 @@ static void benchmark(int scene,int sn,int profile,double seconds){
         prev=t;
         finish_screen();
     }while(now()-start<.56 && poll_window());
+    // Fixed runs cover the same camera path and simulation steps on both
+    // builds, regardless of the wall-clock frame rate or boost clocks.
+    if(fixed){
+        prepare(scene,sn);
+        render_game(0.);
+        finish_screen();
+    }
     drain();
     if(profile)profile_begin();
     cache.hits=cache.misses=0;
@@ -62,7 +69,9 @@ static void benchmark(int scene,int sn,int profile,double seconds){
     double gap=0.;
     do{
         double t=now();
-        act(scene,t-start,limit(t-prev,0.,.1));prev=t;
+        if(fixed)act(scene,seconds*(n+1)/fixed,seconds/fixed);
+        else act(scene,t-start,limit(t-prev,0.,.1));
+        prev=t;
         finish_screen();
         double end=now();
         ms[n++]=1000.*(end-start)-gap;
@@ -75,7 +84,7 @@ static void benchmark(int scene,int sn,int profile,double seconds){
             if(count-at>best)best=count-at;
             at=count;k++;
         }
-    }while(n<COUNT(ms) && (profile?n<PROFILE_FRAMES:gap<seconds*1000.) && poll_window());
+    }while(n<COUNT(ms) && (fixed?n<fixed:profile?n<PROFILE_FRAMES:gap<seconds*1000.) && poll_window());
     drain();
     double elapsed=now()-start;
     qsort(ms,n,sizeof *ms,compare_time);
@@ -101,6 +110,11 @@ static void tests(LPWSTR args,double start){
     int profile=wcsstr(args,L"--profile")!=NULL,bench=wcsstr(args,L"--bench")!=NULL;
     const wchar_t *duration=wcsstr(args,L"--seconds="),*scenes=wcsstr(args,L"--scenes=");
     double length=duration?limit(wcstod(duration+10,NULL),.25,90.):3.3;
+    const wchar_t *trace=wcsstr(args,L"--frames=");
+    unsigned fixed=trace?wcstoul(trace+9,NULL,10):0;
+    if(trace && (!fixed || fixed>250000 || length/fixed>.1 || (profile && fixed!=PROFILE_FRAMES)))
+        fatal("Invalid frame count or fixed interval");
+    if(trace)log_line("Fixed trace: %u frames, %.6f seconds of game time",fixed,length);
     int sn=wcsstr(args,L"--sn")!=NULL;
     log_line("%s kernel, frustum=%d cache=%d sync=0 tear=%d",kernel.name,use_frustum,cache.enabled,allow_tearing);
     for(int i=0;i<N_TESTS;i++){
@@ -126,7 +140,7 @@ static void tests(LPWSTR args,double start){
             else photograph(i,sn,examine?(temporal?L"taa-":L"ref-"):L"");
         }
         if(!bench&&!profile)log_line("frame %-7s %u calls %u tris %u instances %u upload in %.3f sec",cases[i],calls,triangles,visible_count,uploaded_bytes,now()-start);
-        if(bench || profile)benchmark(i,sn,profile,length);
+        if(bench || profile)benchmark(i,sn,profile,length,fixed);
     }
 }
 static void run(LPWSTR args,double start){
