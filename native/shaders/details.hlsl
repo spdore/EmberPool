@@ -51,7 +51,7 @@ Powder vs_chalk(Vertex v) {
 float4 ps_chalk(Powder o):SV_Target{
     float3 c=o.color,n=normalize(o.N);
     float2 st=o.st;
-    if(o.kind==6)c*=fibre.Sample(aniso,st.yx*float2(2.8,.23)).b/.76;
+    if(o.kind==6)c*=fibre.Sample(aniso,float3(st.yx*float2(2.8,.23),2.))/.76;
     if(o.kind==15){
         if(st.y>.16 && st.y<.79)c=artwork.Sample(aniso,(float2(2192.,1370.)+float2(st.x,(.79-st.y)/.63)*float2(768.,192.))/float2(3200.,1600.)).rgb;
         if(min(abs(st.y-.1),abs(st.y-.87))<.017)c=float3(.62,.37,.105);

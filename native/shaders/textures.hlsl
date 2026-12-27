@@ -36,35 +36,44 @@ float3 textiles(float2 p){
   return float3(linen,plaster,ash)/255.;
 }
 float2 heightPair(float2 p){
-  if(layer==1)return walnut(p);
-  float2 q=p*1024.;
-  float nap=noiseAt(p,float2(820.,1024.)).a;
-  if(layer==3){
-    float strands=cos((q.x+q.y)*pi*.5)*sin((q.x-q.y)*pi*.25);
-    float wool=.18*strands+.16*nap+.18*noiseAt(p,float2(260.,440.)).r+.065*noiseAt(p,float2(48.,68.)).g;
-    return float2(wool,.72+.064*nap+.06*strands);
-  }
-  if(layer==4){
-    float2 cell=p*76.;
-    float2 ip=floor(cell), f=frac(cell);
-    float h1=3.,h2=3.;
-    for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++){
-      float2 offset=float2(i,j);
-      float2 d=offset+noiseField.SampleLevel(wrapLinear,(ip+offset+.5)/1024.,0.).rg-f;
-      float dist=dot(d,d);
-      h2=min(h2,max(h1,dist));
-      h1=min(h1,dist);
+  float2 pair=0.;
+  if(layer==1)pair=walnut(p);
+  else{
+    float2 q=p*1024.;
+    float nap=noiseAt(p,float2(820.,1024.)).a;
+    if(layer==3){
+      float strands=cos((q.x+q.y)*pi*.5)*sin((q.x-q.y)*pi*.25);
+      float wool=.18*strands+.16*nap+.18*noiseAt(p,float2(260.,440.)).r+.065*noiseAt(p,float2(48.,68.)).g;
+      pair=float2(wool,.72+.064*nap+.06*strands);
+    }else if(layer==4){
+      float2 cell=p*76.;
+      float2 ip=floor(cell), f=frac(cell);
+      float h1=3.,h2=3.;
+      for(int i=-1;i<=1;i++)for(int j=-1;j<=1;j++){
+        float2 offset=float2(i,j);
+        float2 d=offset+noiseField.SampleLevel(wrapLinear,(ip+offset+.5)/1024.,0.).rg-f;
+        float dist=dot(d,d);
+        h2=min(h2,max(h1,dist));
+        h1=min(h1,dist);
+      }
+      float ridge=1.-smoothstep(.0,.12,sqrt(h2)-sqrt(h1));
+      pair=float2(-.63*ridge+.07*nap,.47+.05*nap+.18*sqrt(h1));
+    }else{
+      float wear=.14*noiseAt(p,float2(34.,41.)).r+.06*noiseAt(p,float2(440.,570.)).a+.02*noiseAt(p,float2(940.,850.)).b;
+      float scratch=scars.SampleLevel(wrapLinear,p,0.).g;
+      pair=float2(wear*.24-scratch*.39,.27+wear*.145+.42*scratch);
     }
-    float ridge=1.-smoothstep(.0,.12,sqrt(h2)-sqrt(h1));
-    return float2(-.63*ridge+.07*nap,.47+.05*nap+.18*sqrt(h1));
   }
-  float wear=.14*noiseAt(p,float2(34.,41.)).r+.06*noiseAt(p,float2(440.,570.)).a+.02*noiseAt(p,float2(940.,850.)).b;
-  float scratch=scars.SampleLevel(wrapLinear,p,0.).g;
-  return float2(wear*.24-scratch*.39,.27+wear*.145+.42*scratch);
+  return pair;
+}
+struct GrainPlanes {float linen:SV_Target0;float plaster:SV_Target1;float ash:SV_Target2;};
+GrainPlanes ps_grains(Full input){
+  float3 g=textiles(input.st);
+  GrainPlanes planes={g.x,g.y,g.z};
+  return planes;
 }
 float4 ps_surface(Full input):SV_Target {
   float2 st=input.st;
-  if(layer==2){return float4(textiles(st),1.);}
   float magnitude=layer==1?.39:layer==3?.82:layer==4?.47:.8;
   float2 dx=float2(layer==1?1./2048.:1./1024.,0.);
   float sx=heightPair(st-dx).x-heightPair(st+dx).x;

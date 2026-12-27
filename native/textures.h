@@ -19,6 +19,10 @@ static void read_view(int slot,Image image) {
     else if(image.faces==6){
         v.ViewDimension=D3D12_SRV_DIMENSION_TEXTURECUBE;
         v.TextureCube.MipLevels=image.levels;
+    }else if(image.faces>1){
+        v.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+        v.Texture2DArray.MipLevels=image.levels;
+        v.Texture2DArray.ArraySize=image.faces;
     }else{
         v.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D;
         v.Texture2D.MipLevels=image.levels;
@@ -186,6 +190,18 @@ static void init_tables(void) {
         read_view(i,nil);
     }
 }
+// Each of these grain fields is fetched alone. Generate three independent
+// R8 slices in one pass, sharing the same noise and full mip resolution.
+static void grain_planes(int dim){
+    Image im=maps[2]=canvas_image(dim,dim,R8,3,levels(dim,dim));
+    CPU rtv=descriptor(&rtvs,rtvs.count);
+    for(int i=0;i<3;i++)write_view(rtvs.count++,im,i,0);
+    CMD(OMSetRenderTargets,3,&rtv,TRUE,NULL);
+    viewport(dim,dim);
+    fullscreen(GRAINS);
+    for(int i=0;i<3;i++)finish_face(im,i);
+    read_view(2,im);
+}
 static void surfaces(void) {
     uint32_t *rng=allocate(1024*1024*4),v=4521;
     for(int i=0;i<1024*1024;i++){
@@ -196,6 +212,7 @@ static void surfaces(void) {
     art(12,"scratches",RGBA,0,0);
     for(int i=1;i<=5;i++){
         int dim=i<3?2048:1024;
+        if(i==2){grain_planes(dim);continue;}
         Image im=maps[i]=canvas_image(dim,dim,RGBA,1,levels(dim,dim));
         image_pass(im,0,0,-1,0);
         float layer=(float)i;

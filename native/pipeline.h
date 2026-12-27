@@ -5,7 +5,7 @@ enum ZMode {Z_NONE,Z_ALL,Z_MATCH,Z_FRONT,Z_READ};
 #undef OPAQUE
 enum Blend {OPAQUE,ALPHA,ADD,LIGHTLESS};
 enum Pass {
-    MIP_LDR,MIP_GAMMA,MIP_R,MIP_HDR,SURFACES,RESOLVE,TILE_RESOLVE,TEMPORAL,RESTORE,RESTORE_COLOR,
+    MIP_LDR,MIP_GAMMA,MIP_R,MIP_HDR,SURFACES,GRAINS,RESOLVE,TILE_RESOLVE,TEMPORAL,RESTORE,RESTORE_COLOR,
     FLOOR,DEPTH_ONLY,LOUNGE,GLASS,BOTTLE,ART,FIXTURE,FRAME,BED,RAILS,SHAFT,CUE,
     BALL,CONTACT,STAMP,GLOW,PATH,TOP_PATH,PULSE,RUB,DUST,OVERLAY,
     WALL_PLAIN,WALL_WOOD,WALL_LAMP,PASS_COUNT
@@ -76,6 +76,7 @@ static void make_pipe(PipelineBatch *batch,enum Pass id,const char *vert,const c
     d.PrimitiveTopologyType=D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     d.NumRenderTargets=1;
     d.RTVFormats[0]=format;
+    if(id==GRAINS){d.NumRenderTargets=3;d.RTVFormats[1]=d.RTVFormats[2]=R8;}
     if(id==TEMPORAL){d.NumRenderTargets=2;d.RTVFormats[1]=HDR;}
     if(zmode!=Z_NONE) {
         d.DSVFormat=DEPTH;
@@ -127,6 +128,7 @@ static void pipelines_init(void) {
     make_pipe(&batch,MIP_R,"vs_full","ps_mip",EMPTY,0,Z_NONE,OPAQUE,R8);
     make_pipe(&batch,MIP_HDR,"vs_full","ps_mip",EMPTY,0,Z_NONE,OPAQUE,HDR);
     make_pipe(&batch,SURFACES,"vs_full","ps_surface",EMPTY,0,Z_NONE,OPAQUE,RGBA);
+    make_pipe(&batch,GRAINS,"vs_full","ps_grains",EMPTY,0,Z_NONE,OPAQUE,R8);
     if(temporal)make_pipe(&batch,TEMPORAL,"vs_full","ps_temporal",EMPTY,0,Z_NONE,OPAQUE,RGBA);
     make_pipe(&batch,RESOLVE,"vs_full","ps_resolve",EMPTY,0,Z_NONE,OPAQUE,RGBA);
     if(keep_backbuffers)make_pipe(&batch,TILE_RESOLVE,"vs_tile","ps_resolve_tile",STAMPS,0,Z_NONE,OPAQUE,RGBA);

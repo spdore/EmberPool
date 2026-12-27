@@ -83,7 +83,7 @@ float3 reliefNormal(float3 n,float3 p,float2 uv,float2 detail,float gain) {
 float4 cloth(Surface s,bool surface) {
     float3 p=s.wp;
     float2 uv=coord(s);
-    float grain=fibre.SampleBias(aniso,uv,-.32).r;
+    float grain=fibre.SampleBias(aniso,float3(uv,0.),-.32);
     float3 detail=weave.SampleBias(aniso,uv*2.53,-.24).rgb;
     float3 nap=weave.SampleBias(aniso,uv*.34,-.22).rgb;
     float3 color=s.pigment.rgb*(grain/.68*(.887+.16*detail.b)*(1.+.19*(nap.b-.72)+.065*(nap.r-.5)));
@@ -167,14 +167,14 @@ float4 finishSurface(Surface s,bool lounge,bool woodFloor,bool glass,bool cue,ui
         color*=pow(max(0.,wood.a/.68),1.43);
         gain=.36;
     }else if(kind==2 || kind==3){
-        float grain=fibre.SampleGrad(aniso,uv,gx*.801,gy*.801).g;
+        float grain=fibre.SampleGrad(aniso,float3(uv,1.),gx*.801,gy*.801);
         float k=kind==2?1.7:1.;
         detail=leather.SampleGrad(aniso,uv*k,gx*(k*.847),gy*(k*.847)).rgb;
         gain=kind==2?1.46:.64;
         color*=grain/.68;
     }
     if(cue && kind==6){
-        float grain=fibre.SampleBias(aniso,uv,-.32).b;
+        float grain=fibre.SampleBias(aniso,float3(uv,2.),-.32);
         detail=timber.SampleBias(aniso,uv,-.24).rgb;
         gain=.44;
         color*=grain/.78;

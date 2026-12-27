@@ -15,7 +15,7 @@ Texture2DMS<float4,4> source : register(t0);
 Texture2D<float4> source : register(t0);
 #endif
 Texture2D<float4> timber : register(t1);
-Texture2D<float4> fibre : register(t2);
+Texture2DArray<float> fibre : register(t2);
 Texture2D<float4> weave : register(t3);
 Texture2D<float4> leather : register(t4);
 Texture2D<float4> resin : register(t5);
