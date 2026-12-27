@@ -7,15 +7,44 @@ import { chalkMeshes } from '../app/chalk.mjs'
 import { attributes } from '../app/engine/instances.mjs'
 import { bounds } from '../app/engine/bounds.mjs'
 import { table } from '../app/game.mjs'
+import { sessions, arrange } from '../app/sessions.mjs'
 
 const out='work/native'
 fs.mkdirSync(out,{recursive:true})
+// Rasterize only the characters used by the local interface on startup.
+// No system font data is copied into the asset archive.
+const alphabet=new Set(Array.from({length:95},(_,i)=>32+i))
+for(const [title] of sessions)for(const ch of title)alphabet.add(ch.charCodeAt(0))
+for(const file of fs.readdirSync('native').filter(name=>name.endsWith('.h')).sort()){
+  const source=fs.readFileSync('native/'+file,'utf8')
+  for(const [,line] of source.matchAll(/L"([^"\n]*)"/gu))
+    for(const ch of line)if(ch.charCodeAt(0)>126)alphabet.add(ch.charCodeAt(0))
+}
+fs.writeFileSync(out+'/alphabet.h','static const unsigned short alphabet[]={'+[...alphabet].join(',')+'};\n')
 const entries=new Map()
 const binary=a=>Buffer.from(a.buffer,a.byteOffset,a.byteLength)
 function add(name,buffer) {
   if(entries.has(name)||name.length>=28)throw Error(name)
   entries.set(name,buffer)
 }
+// Each event is 6 bytes: absolute tick, voice, pitch, length and velocity.
+// Audio is generated on the target CPU. No rendered music is shipped.
+const names=[]
+for(let i=0;i<sessions.length;i++){
+  const {title,bpm,events,ticks}=arrange(i)
+  const notes=Buffer.alloc(4+events.length*6)
+  notes.writeUInt16LE(bpm)
+  notes.writeUInt16LE(ticks,2)
+  for(const [j,[tick,...args]] of events.entries()){
+    notes.writeUInt16LE(tick,4+j*6)
+    notes.set(args,6+j*6)
+  }
+  add('session'+i,notes)
+  names.push('L'+JSON.stringify(title))
+}
+fs.writeFileSync(out+'/setlist.h','static const wchar_t *const setlist[]={'+names.join(',')+'};\n')
+for(const [key,pcm] of Object.entries(JSON.parse(fs.readFileSync('online/impacts.json','utf8'))))
+  add('fx-'+key,Buffer.from(pcm,'base64'))
 function mesh(name,m,instances=1) {
   const {data,indices,count}=m.finish()
   if(indices.BYTES_PER_ELEMENT!==2)throw Error('16 bit index budget: '+name)

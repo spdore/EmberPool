@@ -7,7 +7,7 @@ enum Blend {OPAQUE,ALPHA,ADD,LIGHTLESS};
 enum Pass {
     MIP_LDR,MIP_GAMMA,MIP_R,MIP_HDR,SURFACES,RESOLVE,TILE_RESOLVE,TEMPORAL,RESTORE,RESTORE_COLOR,
     FLOOR,DEPTH_ONLY,LOUNGE,GLASS,BOTTLE,ART,FIXTURE,FRAME,BED,RAILS,SHAFT,CUE,
-    BALL,CONTACT,STAMP,GLOW,PATH,TOP_PATH,PULSE,RUB,DUST,PASS_COUNT
+    BALL,CONTACT,STAMP,GLOW,PATH,TOP_PATH,PULSE,RUB,DUST,OVERLAY,PASS_COUNT
 };
 static ID3D12PipelineState *pipe[PASS_COUNT];
 static void make_pipe(enum Pass id,const char *vert,const char *frag,int layout,int cull,int zmode,int blend,DXGI_FORMAT format) {
@@ -97,6 +97,7 @@ static void pipelines_init(void) {
     make_pipe(PULSE,"vs_pulse","ps_pulse",EMPTY,0,Z_READ,ADD,HDR);
     make_pipe(RUB,"vs_chalk","ps_chalk",MESH,0,Z_FRONT,OPAQUE,HDR);
     make_pipe(DUST,"vs_dust","ps_dust",EMPTY,0,Z_READ,ALPHA,HDR);
+    if(draw_hud)make_pipe(OVERLAY,"vs_overlay","ps_overlay",STAMPS,0,Z_NONE,ALPHA,RGBA);
 }
 static void set_pass(enum Pass id,int strip){
     if(last_pso!=pipe[id]){

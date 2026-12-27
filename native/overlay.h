@@ -1,0 +1,178 @@
+#ifndef EMBER_OVERLAY_H
+#define EMBER_OVERLAY_H
+#include "alphabet.h"
+
+// GPU atlas. The illustrations on the left are the original embedded PNGs.
+// The right half contains antialiased glyphs from the local Windows font.
+enum ArtId {CREST,EIGHT_ICON,RED_ICON,SPIN_RIM,STRIKE_ICON,SCORE_PANEL,ANGLE_FACE,CHOICE,CHOICE_ON,GAUGE,BUTTON,ART_COUNT};
+typedef struct {int x,y,w,h;} Sprite;
+typedef struct {Sprite image;int advance;} Letter;
+typedef struct {const char *key;int x,y;} Origin;
+static const Origin artwork[]={
+    {"crest",4,4},{"eight",1616,4},{"reds",1816,4},{"spinrim",1616,206},
+    {"strike",1616,600},{"score",4,870},{"angle",1510,918},
+    {"choice0",4,1198},{"choice1",4,1420},{"gauge",4,1644},{"button",1100,1200}
+};
+_Static_assert(COUNT(artwork)==ART_COUNT,"interface atlas");
+static Sprite images[ART_COUNT];
+static Letter letters[2][COUNT(alphabet)];
+static unsigned short letter_id[65536];
+static const int font_sizes[]={36,52};
+enum {ATLAS_W=4096,ATLAS_H=2048,FONT_W=2048};
+
+static void raster_letters(uint32_t *pixels){
+    HDC dc=CreateCompatibleDC(NULL);
+    BITMAPINFO info={0};
+    info.bmiHeader=(BITMAPINFOHEADER){sizeof(BITMAPINFOHEADER),FONT_W,-ATLAS_H,1,32,BI_RGB,0,0,0,0,0};
+    uint32_t *bitmap=NULL;
+    HBITMAP sheet=CreateDIBSection(dc,&info,DIB_RGB_COLORS,(void**)&bitmap,NULL,0);
+    if(!dc||!sheet||!bitmap)fatal("Cannot allocate glyph atlas");
+    HGDIOBJ old=SelectObject(dc,sheet);
+    memset(bitmap,0,FONT_W*ATLAS_H*4);
+    SetBkMode(dc,TRANSPARENT);
+    SetTextColor(dc,RGB(255,255,255));
+    int x=6,y=6;
+    for(unsigned f=0;f<2;f++){
+        HFONT font=CreateFontW(-font_sizes[f],0,0,0,f?FW_BOLD:FW_MEDIUM,FALSE,FALSE,FALSE,
+          DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,
+          DEFAULT_PITCH|FF_DONTCARE,L"Microsoft YaHei UI");
+        if(!font)fatal("No interface font");
+        HGDIOBJ before=SelectObject(dc,font);
+        TEXTMETRICW metrics;
+        if(!GetTextMetricsW(dc,&metrics))fatal("Cannot read font metrics");
+        int h=metrics.tmHeight+6;
+        for(unsigned i=0;i<COUNT(alphabet);i++){
+            wchar_t ch=alphabet[i];
+            SIZE sz;
+            if(!GetTextExtentPoint32W(dc,&ch,1,&sz))fatal("Cannot measure text");
+            int w=sz.cx+6;
+            if(x+w>FONT_W-6){x=6;y+=h+6;}
+            if(y+h>ATLAS_H-6)fatal("Glyph atlas overflow");
+            letter_id[ch]=i;
+            letters[f][i]=(Letter){{x+FONT_W,y,w,h},sz.cx};
+            TextOutW(dc,x+3,y+3,&ch,1);
+            x+=w+6;
+        }
+        x=6;y+=h+6;
+        SelectObject(dc,before);DeleteObject(font);
+    }
+    GdiFlush();
+    for(int j=0;j<ATLAS_H;j++)for(int i=0;i<FONT_W;i++)
+        pixels[j*ATLAS_W+FONT_W+i]=0xffffffu|(bitmap[j*FONT_W+i]<<24);
+    SelectObject(dc,old);DeleteObject(sheet);DeleteDC(dc);
+}
+static void interface_init(void){
+    uint32_t *pixels=allocate((size_t)ATLAS_W*ATLAS_H*4);
+    for(unsigned i=0;i<ART_COUNT;i++){
+        Origin a=artwork[i];
+        int w,h;
+        uint8_t *p=picture(a.key,&w,&h);
+        if(a.x+w>FONT_W||a.y+h>ATLAS_H)fatal("Oversize UI asset %s",a.key);
+        for(int j=0;j<h;j++)
+            memcpy(pixels+(a.y+j)*ATLAS_W+a.x,p+(size_t)j*w*4,w*4);
+        images[i]=(Sprite){a.x,a.y,w,h};
+        free(p);
+    }
+    raster_letters(pixels);
+    begin_commands();
+    material(13,RGBA,(const uint8_t*)pixels,ATLAS_W,ATLAS_H,0,1);
+    wait_ticket(submit());
+    free_staging();
+    free(pixels);
+    log_line("HUD atlas %dx%d, %zu local glyphs",ATLAS_W,ATLAS_H,COUNT(alphabet));
+}
+typedef struct {float x,y,w,h,color,alpha,uv,kind;} SpriteQuad;
+_Static_assert(sizeof(SpriteQuad)==32,"overlay stamp ABI");
+typedef struct {float x,y,w,h;} Box;
+typedef struct {Box rect;int id;} HitBox;
+static struct {
+    double scale,w,h,mx,my;
+    unsigned count,buttons;
+    SpriteQuad batch[2048];
+    HitBox hit[72];
+} ui;
+static void layout(void) {
+    ui.scale=fmin(screen_w/1360.,screen_h/800.);
+    ui.w=screen_w/ui.scale;
+    ui.h=screen_h/ui.scale;
+}
+static Box box(double x,double y,double w,double h){return (Box){x,y,w,h};}
+static int inside(Box q,double x,double y){return x>=q.x && x<q.x+q.w && y>=q.y && y<q.y+q.h;}
+static int hot(Box q,int id){
+    if(ui.buttons==COUNT(ui.hit))fatal("Control list full");
+    ui.hit[ui.buttons++]=(HitBox){q,id};
+    return inside(q,ui.mx,ui.my);
+}
+static int action_at(double x,double y){
+    for(unsigned j=ui.buttons;j--;){
+        if(inside(ui.hit[j].rect,x,y))return ui.hit[j].id;
+    }
+    return 0;
+}
+static void enqueue(SpriteQuad q){
+    if(ui.count==COUNT(ui.batch))fatal("Overlay capacity exceeded");
+    ui.batch[ui.count++]=q;
+}
+static void paint(Box r,unsigned color,double alpha,double radius,double stroke){
+    double s=ui.scale;
+    if(r.w<=0 || r.h<=0 || alpha<=0.)return;
+    enqueue((SpriteQuad){r.x*s,r.y*s,r.w*s,r.h*s,color,alpha,
+        fmin(radius,.5*fmin(r.w,r.h))*s,-stroke*s});
+}
+static void line_ui(double x,double y,double a,double b,double width,unsigned color,double alpha){
+    double s=ui.scale;
+    enqueue((SpriteQuad){x*s,y*s,a*s,b*s,color,alpha,-width*s,0});
+}
+static void dot_ui(double x,double y,double r,unsigned color,double alpha){
+    paint(box(x-r,y-r,2*r,2*r),color,alpha,r,0.);
+}
+static void sprite(Sprite tile,Box r,unsigned color,double alpha){
+    double s=ui.scale;
+    enqueue((SpriteQuad){r.x*s,r.y*s,r.w*s,r.h*s,color,alpha,
+        tile.x+tile.y*4096,tile.w+tile.h*4096});
+}
+static void icon(int i,Box r){
+    sprite(images[i],r,0xffffff,1.);
+}
+enum Align {LEFT_TEXT,CENTRE_TEXT,RIGHT_TEXT};
+static double text_width(const wchar_t *s,double size) {
+    int f=size>=20.,advance=0;
+    for(;*s;s++)advance+=letters[f][letter_id[*s]].advance;
+    return advance*size/font_sizes[f];
+}
+static void label(double x,double y,double size,unsigned rgb,int align,const wchar_t *s){
+    int f=size>=20.;
+    double k=size/font_sizes[f];
+    if(align)x-=text_width(s,size)*.5*align;
+    for(;*s;s++){
+        Letter a=letters[f][letter_id[*s]];
+        if(*s!=' '){
+            double left=round((x-3.*k)*ui.scale)/ui.scale;
+            double top=round((y-.5*a.image.h*k)*ui.scale)/ui.scale;
+            sprite(a.image,box(left,top,a.image.w*k,a.image.h*k),rgb,1.);
+        }
+        x+=a.advance*k;
+    }
+}
+static void centre(double x,double y,double size,unsigned rgb,const wchar_t *s){
+    label(x,y,size,rgb,CENTRE_TEXT,s);
+}
+static void submit_interface(void){
+    // Only the swap surface contains the interface. Clear its previous
+    // rectangles at its next resolve, leaving the HDR scene untouched.
+    if(cache.valid&(1u<<back_id)){
+        for(unsigned i=0;i<ui.count;i++){
+            SpriteQuad q=ui.batch[i];
+            double x=q.x,y=q.y,r=x+q.w,b=y+q.h,pad=1.;
+            if(q.uv<0){
+                r=fmax(x,q.w);b=fmax(y,q.h);x=fmin(x,q.w);y=fmin(y,q.h);
+                pad-=q.uv*.5;
+            }
+            Region rect={(x-pad)*samples,(screen_h-b-pad)*samples,
+                         (r+pad)*samples,(screen_h-y+pad)*samples};
+            include_tiles(cache.shown[back_id],footprint(rect));
+        }
+    }
+    draw_dynamic(OVERLAY,ui.batch,ui.count);
+}
+#endif

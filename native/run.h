@@ -1,6 +1,7 @@
 // Native end-to-end harness. Every sample goes through the game loop,
 // an actual swap chain, Present(0) and a fence drain at the end of the run.
-static void sound_event(int type,double v,double x){(void)type;(void)v;(void)x;}
+#include "input-test.h"
+#include "audio-test.h"
 static void render_game(double dt){
     play_ball_data(dt);
     camera(dt);
@@ -8,6 +9,7 @@ static void render_game(double dt){
     pose_cue();
     draw_match();
     resolve_screen(0);
+    if(draw_hud)draw_interface();
 }
 enum Scenario {PRECISE,FOLLOW,FREE,LOW,MAP,ROLL,SKILL,STADIUM,HOME,CURVE,CHALKING,SETUP,N_TESTS};
 static const char *cases[]={"steady","aim","orbit","low","map","roll","skill","pull","menu","curve","chalk","place"};
@@ -128,6 +130,7 @@ static void tests(LPWSTR args,double start){
     }
 }
 static void run(LPWSTR args,double start){
+    if(headless && wcsstr(args,L"--audio-test")){test_audio(args);return;}
     kernel=select_kernel(wcsstr(args,L"--sse2")?1:2);
     use_frustum=!wcsstr(args,L"--all");
     cache.enabled=!wcsstr(args,L"--uncached")&&!wcsstr(args,L"--profile");
@@ -142,8 +145,11 @@ static void run(LPWSTR args,double start){
     no_pre=wcsstr(args,L"--nopre")!=NULL;
     method=wcsstr(args,L"--quad")?1:wcsstr(args,L"--cross")?2:0;
     render_init();
+    if(draw_hud)interface_init();
     predictions_init();
-    if(headless)tests(args,start);
+    if(headless && wcsstr(args,L"--input-test"))test_input();
+    else if(headless)tests(args,start);
+    else play_local(args);
     drain();
     predictions_stop();
 }

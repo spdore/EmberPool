@@ -11,6 +11,7 @@
 #include <initguid.h>
 #include <windows.h>
 #include <windowsx.h>
+#include <mmsystem.h>
 #include <wincodec.h>
 #include <objbase.h>
 #include <stdint.h>
@@ -29,7 +30,7 @@ __declspec(dllexport) DWORD NvOptimusEnablement = 1;
 __declspec(dllexport) DWORD AmdPowerXpressRequestHighPerformance = 1;
 
 static HWND window;
-static int screen_w, screen_h, running=1, headless=0;
+static int screen_w, screen_h, running=1, headless=0,draw_hud=0;
 static double clock_scale;
 static FILE *report;
 static IWICImagingFactory *wic;
@@ -101,15 +102,6 @@ static void save_pixels(const wchar_t *name,const uint8_t *rgba,int w,int h) {
 }
 #include "render.h"
 
-static LRESULT CALLBACK window_proc(HWND w,UINT m,WPARAM key,LPARAM p){
-    if(m==WM_CLOSE || (m==WM_KEYDOWN && key==VK_ESCAPE)){running=0;return 0;}
-    if(m==WM_SIZE && key!=SIZE_MINIMIZED) {
-        screen_w=LOWORD(p);screen_h=HIWORD(p);
-        return 0;
-    }
-    if(m==WM_ERASEBKGND)return 1;
-    return DefWindowProcW(w,m,key,p);
-}
 static int poll_window(void){
     MSG msg;
     while(PeekMessageW(&msg,NULL,0,0,PM_REMOVE)){
@@ -120,11 +112,14 @@ static int poll_window(void){
     return running;
 }
 
+#include "live.h"
+#include "audio.h"
 #include "run.h"
 
 int WINAPI wWinMain(HINSTANCE app,HINSTANCE prev,LPWSTR args,int mode){
     (void)prev;(void)mode;
     headless=wcsstr(args,L"--test")!=NULL;
+    draw_hud=!headless || wcsstr(args,L"--hud") || wcsstr(args,L"--input-test");
     if(headless)report=_wfopen(L"work/reports/native.log",L"wb");
     LARGE_INTEGER f;
     QueryPerformanceFrequency(&f);
