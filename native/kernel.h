@@ -30,6 +30,7 @@ _Static_assert(offsetof(Bounds8,z)==128 && sizeof(Bounds8)==192, "bounds ABI");
 _Static_assert(offsetof(ClipPlane,x)==16 && offsetof(ClipPlane,w)==32 && sizeof(ClipPlane)==64, "plane ABI");
 
 typedef int (*Pairs)(const Positions*,unsigned,double);
+typedef int (*MovingPairs)(const Positions*,unsigned,double,uint32_t);
 typedef void (*Cull)(const Bounds8*,const ClipPlane*,uint8_t*,unsigned);
 typedef struct {
     _Alignas(64) float x[24];
@@ -41,7 +42,7 @@ typedef struct {
 _Static_assert(offsetof(Neighbours,z)==96 && offsetof(Neighbours,nearby)==192 &&
                offsetof(Neighbours,limit2)==288 && offsetof(Neighbours,live)==292,"neighbour ABI");
 typedef void (*FindNearby)(Neighbours*,unsigned);
-typedef struct {Pairs pairs; Cull cull; FindNearby nearby; const char *name;} Kernel;
+typedef struct {Pairs pairs; Cull cull; FindNearby nearby; MovingPairs moving; const char *name;} Kernel;
 static void nearby_ref(Neighbours *b,unsigned n){
     for(unsigned i=0;i<n;i++){
         unsigned bits=0;
@@ -66,6 +67,19 @@ static int pairs_ref(const Positions *p,unsigned n,double d2) {
     }
     return 0;
 }
+// Test exactly those pairs with at least one moved endpoint. n <= 22,
+// mask < 1<<n and all unused lanes have distinct hidden positions.
+static int moving_ref(const Positions *p,unsigned n,double d2,uint32_t mask){
+    while(mask){
+        unsigned i=__builtin_ctz(mask);
+        for(unsigned j=0;j<n;j++)if(i!=j){
+            double x=p->x[j]-p->x[i],z=p->z[j]-p->z[i];
+            if(x*x+z*z<d2)return 1;
+        }
+        mask&=mask-1;
+    }
+    return 0;
+}
 static void cull_ref(const Bounds8 *b,const ClipPlane *planes,uint8_t *visible,unsigned n) {
     for(unsigned i=0;i<n;i++){
         unsigned bits=255;
@@ -81,6 +95,8 @@ static void cull_ref(const Bounds8 *b,const ClipPlane *planes,uint8_t *visible,u
 #if defined(__x86_64__)
 int ember_pairs_sse2(const Positions*,unsigned,double);
 int ember_pairs_avx2(const Positions*,unsigned,double);
+int ember_moving_sse2(const Positions*,unsigned,double,uint32_t);
+int ember_moving_avx2(const Positions*,unsigned,double,uint32_t);
 int ember_has_avx2(void);
 void ember_cull_sse2(const Bounds8*,const ClipPlane*,uint8_t*,unsigned);
 void ember_cull_avx2(const Bounds8*,const ClipPlane*,uint8_t*,unsigned);
@@ -88,18 +104,19 @@ void ember_nearby_sse2(Neighbours*,unsigned);
 void ember_nearby_avx2(Neighbours*,unsigned);
 #elif defined(__aarch64__)
 int ember_pairs_neon(const Positions*,unsigned,double);
+int ember_moving_neon(const Positions*,unsigned,double,uint32_t);
 void ember_cull_neon(const Bounds8*,const ClipPlane*,uint8_t*,unsigned);
 void ember_nearby_neon(Neighbours*,unsigned);
 #endif
 static Kernel select_kernel(int level) {
-    if(level<=0)return (Kernel){pairs_ref,cull_ref,nearby_ref,"reference"};
+    if(level<=0)return (Kernel){pairs_ref,cull_ref,nearby_ref,moving_ref,"reference"};
 #if defined(__x86_64__)
-    if(level>=2 && ember_has_avx2())return (Kernel){ember_pairs_avx2,ember_cull_avx2,ember_nearby_avx2,"AVX2"};
-    return (Kernel){ember_pairs_sse2,ember_cull_sse2,ember_nearby_sse2,"SSE2"};
+    if(level>=2 && ember_has_avx2())return (Kernel){ember_pairs_avx2,ember_cull_avx2,ember_nearby_avx2,ember_moving_avx2,"AVX2"};
+    return (Kernel){ember_pairs_sse2,ember_cull_sse2,ember_nearby_sse2,ember_moving_sse2,"SSE2"};
 #elif defined(__aarch64__)
-    return (Kernel){ember_pairs_neon,ember_cull_neon,ember_nearby_neon,"NEON"};
+    return (Kernel){ember_pairs_neon,ember_cull_neon,ember_nearby_neon,ember_moving_neon,"NEON"};
 #else
-    return (Kernel){pairs_ref,cull_ref,nearby_ref,"reference"};
+    return (Kernel){pairs_ref,cull_ref,nearby_ref,moving_ref,"reference"};
 #endif
 }
 #endif

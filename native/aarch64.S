@@ -36,6 +36,59 @@ ember_pairs_neon:
 4:  mov w0, w6
     ret
 
+/* x0 = positions, w1 = count, d0 = diameter squared, w2 = moved mask.
+   Compare in double precision, removing the self lane before reduction.
+   The final pair may include one initialized padding lane. */
+.p2align 4
+#ifdef __APPLE__
+.globl _ember_moving_neon
+_ember_moving_neon:
+#else
+.globl ember_moving_neon
+ember_moving_neon:
+#endif
+    mov w6, wzr
+    cbz w2, 4f
+    dup v0.2d, v0.d[0]
+    mov x9, #2
+    dup v6.2d, x9
+    mov x9, #1
+    add x7, x0, w1, uxtw #3
+1:  rbit w3, w2
+    clz w3, w3
+    dup v16.2d, x3
+    add x4, x0, x3, lsl #3
+    ld1r {v1.2d}, [x4]
+    add x4, x4, #256
+    ld1r {v2.2d}, [x4]
+    mov x4, x0
+    movi v5.2d, #0
+    mov v5.d[1], x9
+    movi v7.2d, #0
+2:  ldr q3, [x4]
+    ldr q4, [x4, #256]
+    cmeq v17.2d, v5.2d, v16.2d
+    add v5.2d, v5.2d, v6.2d
+    add x4, x4, #16
+    fsub v3.2d, v3.2d, v1.2d
+    fsub v4.2d, v4.2d, v2.2d
+    fmul v3.2d, v3.2d, v3.2d
+    fmul v4.2d, v4.2d, v4.2d
+    fadd v3.2d, v3.2d, v4.2d
+    fcmgt v3.2d, v0.2d, v3.2d
+    bic v3.16b, v3.16b, v17.16b
+    orr v7.16b, v7.16b, v3.16b
+    cmp x4, x7
+    b.lo 2b
+    umaxv s7, v7.4s
+    fmov w6, s7
+    cbnz w6, 4f
+    sub w5, w2, #1
+    ands w2, w2, w5
+    b.ne 1b
+4:  mov w0, w6
+    ret
+
 .p2align 4
 #ifdef __APPLE__
 .globl _ember_cull_neon

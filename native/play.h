@@ -104,7 +104,7 @@ static void new_match(int which) {
     memset(&play,0,sizeof play);
     panel=0;
     Match *g=&play.game;
-    init_match(g,which<0?CLASSIC:(enum Mode)which,kernel.pairs);
+    init_match(g,which<0?CLASSIC:(enum Mode)which,kernel);
     g->rotate=rotate_visual;
     g->event=sound_event;
     static const unsigned pool[]={0xfff4d8,0xffb603,0x184bbc,0xcb1115,0x602393,0xf7640b,0x085037,0x80152a,0x100f13};

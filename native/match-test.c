@@ -9,7 +9,7 @@ static void check_games(Kernel k,unsigned rounds) {
     clock_t start=clock();
     for(int m=0;m<3;m++) for(unsigned r=0;r<rounds;r++){
         Match g;
-        init_match(&g,m,k.pairs);
+        init_match(&g,m,k);
         int strokes=0;
         while(g.win<0&&strokes++<180){
             Plan plan=plan_shot(&g,&seed);
@@ -24,8 +24,12 @@ static void check_games(Kernel k,unsigned rounds) {
             int more;
             do{
                 more=tick(&g,0);
+                ref.shot.sweep=0; // independently integrate and check every pair
                 assert(tick(&ref,0)==more);
                 assert(memcmp(&g.pos,&ref.pos,sizeof(Positions))==0);
+                assert(!memcmp(g.vx,ref.vx,sizeof g.vx) && !memcmp(g.vz,ref.vz,sizeof g.vz));
+                assert(!memcmp(g.rx,ref.rx,sizeof g.rx) && !memcmp(g.rz,ref.rz,sizeof g.rz));
+                assert(!memcmp(g.spin,ref.spin,sizeof g.spin) && !memcmp(g.off,ref.off,sizeof g.off));
             }while(more);
             steps+=g.shot.steps;
             assert(g.shot.steps<STEPS_LIMIT);
@@ -45,7 +49,7 @@ static void check_games(Kernel k,unsigned rounds) {
 }
 static void fixture(int m,int id,int case_id){
     Match g;
-    init_match(&g,m,select_kernel(2).pairs);
+    init_match(&g,m,select_kernel(2));
     if(case_id){
         for(unsigned i=3;i<g.count;i++){g.off[i]=1;hidden_slot(&g.pos,i);}
         move_ball(&g,0,0,.5);move_ball(&g,1,0,0);move_ball(&g,2,.12,0);

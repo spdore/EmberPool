@@ -88,6 +88,108 @@ NAME(ember_pairs_avx2):
     vzeroupper
     ret
 
+/* Sparse shot sweep. Each moved ball is tested against aligned columns
+   of the same Positions object. Clear the centre bit after packing. The
+   first 16 lanes cover an entire eight-ball table. Only snooker needs the
+   last cache line per axis. All registers are volatile on both ABIs. */
+.macro moving_abi
+#ifndef _WIN32
+    movapd xmm2,xmm0
+    mov r9d,edx
+    mov edx,esi
+    mov rcx,rdi
+#endif
+    xor eax,eax
+    test r9d,r9d
+.endm
+.macro motion2 lane
+    movapd xmm3,[rcx+8*\lane]
+    movapd xmm4,[rcx+256+8*\lane]
+    subpd xmm3,xmm0
+    subpd xmm4,xmm1
+    mulpd xmm3,xmm3
+    mulpd xmm4,xmm4
+    addpd xmm3,xmm4
+    cmpltpd xmm3,xmm2
+    movmskpd r8d,xmm3
+    .if \lane
+      shl r8d,\lane
+    .endif
+    or eax,r8d
+.endm
+.p2align 5
+.globl NAME(ember_moving_sse2)
+NAME(ember_moving_sse2):
+    moving_abi
+    jz .LmotionEnd2
+    unpcklpd xmm2,xmm2
+.p2align 4
+.Lmotion2:
+    bsf r11d,r9d
+    movsd xmm0,[rcx+8*r11]
+    movsd xmm1,[rcx+256+8*r11]
+    unpcklpd xmm0,xmm0
+    unpcklpd xmm1,xmm1
+    .irp i,0,2,4,6,8,10,12,14
+      motion2 \i
+    .endr
+    cmp edx,16
+    jbe .LmotionMask2
+    .irp i,16,18,20
+      motion2 \i
+    .endr
+.LmotionMask2:
+    btr eax,r11d
+    test eax,eax
+    jnz .LmotionEnd2
+    lea r8d,[r9-1]
+    and r9d,r8d
+    jnz .Lmotion2
+.LmotionEnd2:
+    ret
+
+.macro motion4 lane
+    vsubpd ymm3,ymm0,[rcx+8*\lane]
+    vsubpd ymm4,ymm1,[rcx+256+8*\lane]
+    vmulpd ymm3,ymm3,ymm3
+    vmulpd ymm4,ymm4,ymm4
+    vaddpd ymm3,ymm3,ymm4
+    vcmppd ymm3,ymm3,ymm2,17
+    vmovmskpd r8d,ymm3
+    .if \lane
+      shl r8d,\lane
+    .endif
+    or eax,r8d
+.endm
+.p2align 5
+.globl NAME(ember_moving_avx2)
+NAME(ember_moving_avx2):
+    moving_abi
+    jz .LmotionEnd4
+    vbroadcastsd ymm2,xmm2
+.p2align 4
+.Lmotion4:
+    bsf r11d,r9d
+    vbroadcastsd ymm0,QWORD PTR [rcx+8*r11]
+    vbroadcastsd ymm1,QWORD PTR [rcx+256+8*r11]
+    .irp i,0,4,8,12
+      motion4 \i
+    .endr
+    cmp edx,16
+    jbe .LmotionMask4
+    motion4 16
+    motion4 20
+.LmotionMask4:
+    btr eax,r11d
+    test eax,eax
+    jnz .LmotionEnd4
+    lea r8d,[r9-1]
+    and r9d,r8d
+    jnz .Lmotion4
+.LmotionEnd4:
+    vzeroupper
+    ret
+
 /* The AVX state bits must be saved by the OS as well as supported by
    the CPU. Never attempt XGETBV before checking OSXSAVE. */
 .p2align 4

@@ -23,7 +23,7 @@ typedef struct {
 } Table;
 typedef struct {
     int first,hit,on,skill,steps,pots[MAX_POTS],count;
-    unsigned rails;
+    unsigned rails,sweep;
     Point2 centre;
     int triggered;
 } Shot;
@@ -41,6 +41,7 @@ typedef struct {
     int foul,keep,penalty,notice;
     double chalk;
     Pairs pairs;
+    MovingPairs moving;
     void (*event)(int type,double energy,double x);
     void (*rotate)(int i,double rx,double rz,double spin);
 } Match;
@@ -103,10 +104,11 @@ static void add_ball(Match *g,int n,double x,double z){
     g->spawn[i]=(Point2){x,z};
     move_ball(g,i,x,z);
 }
-static void init_match(Match *g,enum Mode mode,Pairs fn) {
+static void init_match(Match *g,enum Mode mode,Kernel dispatch) {
     memset(g,0,sizeof *g);
     init_positions(&g->pos);
-    g->pairs=fn;
+    g->pairs=dispatch.pairs;
+    g->moving=dispatch.moving;
     g->mode=mode;
     int sn=snooker(g);
     init_table(&g->t,sn);
@@ -294,11 +296,20 @@ static void contacts(Match *g,unsigned active) {
 }
 static int tick(Match *g,int preview){
     unsigned active=preview?1:g->count;
-    int moving=0;
     Shot *s=&g->shot;
     s->steps++;
-    if(s->skill==3 && s->triggered)attract(g);
-    for(unsigned i=0;i<active;i++){
+    // A nonzero sweep is a certificate from the previous tick: every
+    // stationary pair was separated and no collision response ran. Reset
+    // after ANY overlap, even if it only nudged a centre without an impulse.
+    unsigned run=preview?1u:s->sweep?s->sweep:(1u<<active)-1u;
+    unsigned awake=0,moved=0,n=0;
+    if(s->skill==3 && s->triggered){
+        attract(g);
+        if(!preview)run|=1u<<s->hit;
+    }
+    while(run){
+        unsigned i=__builtin_ctz(run);
+        run&=run-1;
         if(g->off[i])continue;
         double vx=g->vx[i],vz=g->vz[i],rx=g->rx[i],rz=g->rz[i],spin=g->spin[i];
         if(vx==0 && vz==0 && rx==0 && rz==0 && spin==0)continue;
@@ -307,6 +318,7 @@ static int tick(Match *g,int preview){
             g->vx[i]=g->vz[i]=g->rx[i]=g->rz[i]=vx=vz=rx=rz=0.;
             if(!spin)continue;
         }
+        awake|=1u<<i;
         if(slip>.0001){
             double k=fmin(1./3.5,(1.98*DT)/slip),jx=(rx-vx)*k,jz=(rz-vz)*k;
             g->vx[i]+=jx;g->vz[i]+=jz;
@@ -318,14 +330,20 @@ static int tick(Match *g,int preview){
         g->spin[i]=copysign(fmax(0.,fabs(spin)-DT*.73),spin);
         if(g->rotate)g->rotate(i,g->rx[i],g->rz[i],g->spin[i]);
         if(v==0 && slip==0)continue;
-        moving=1;
+        moved|=1u<<i;
+        n++;
         g->pos.x[i]+=g->vx[i]*DT;
         g->pos.z[i]+=g->vz[i]*DT;
         if(fabs(g->pos.x[i])>=g->t.w-.13 || fabs(g->pos.z[i])>=g->t.l-.13)
             edge_contact(g,i,v);
     }
-    if(preview || g->pairs(&g->pos,g->count,4*g->t.r*g->t.r))contacts(g,active);
-    return moving&&s->steps<STEPS_LIMIT;
+    double d2=4*g->t.r*g->t.r;
+    int sparse=s->sweep && n<=3 && g->moving;
+    if(preview || (sparse?g->moving(&g->pos,g->count,d2,moved):g->pairs(&g->pos,g->count,d2))){
+        contacts(g,active);
+        s->sweep=0;
+    }else s->sweep=awake;
+    return moved && s->steps<STEPS_LIMIT;
 }
 static int potted(const Shot *s,int n){
     for(int i=0;i<s->count;i++)if(s->pots[i]==n)return 1;

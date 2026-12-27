@@ -43,6 +43,10 @@ static void compare(Kernel k){
             if(t%5==0)p.x[n-1]=nextafter(dia,0.);
         }
         assert(!!k.pairs(&p,n,dia*dia)==pairs_ref(&p,n,dia*dia));
+        unsigned mask=(1u<<n)-1u;
+        assert(!!k.moving(&p,n,dia*dia,mask)==pairs_ref(&p,n,dia*dia));
+        mask=n && t%4==0 ? (1u<<(n-1)) : (t%4==1?1u:t%4==2?seed:0u)&mask;
+        assert(!!k.moving(&p,n,dia*dia,mask)==moving_ref(&p,n,dia*dia,mask));
     }
     for(unsigned t=0;t<50000;t++){
         unsigned n=t%23;
@@ -94,7 +98,7 @@ static void bench(Kernel k){
     int n=500000,loops=12000;
     Neighbours cells={.limit2=.034f,.live=0x3fffff};
     for(int i=0;i<22;i++){cells.x[i]=(float)p.x[i];cells.z[i]=(float)p.z[i];}
-    double pmin=1e8,cmin=1e8,bmin=1e8;
+    double pmin=1e8,cmin=1e8,bmin=1e8,mmin=1e8;
     for(int j=0;j<5;j++){
         double a=seconds();
         int count=0;
@@ -109,10 +113,15 @@ static void bench(Kernel k){
         for(int i=0;i<n/5;i++)k.nearby(&cells,22);
         sink=cells.nearby[7];
         bmin=fmin(bmin,(seconds()-c)*5e9/n);
+        double d=seconds();
+        count=0;
+        for(int i=0;i<n;i++)count+=k.moving(&p,22,.0525*.0525,1u<<(i%22));
+        sink=count;
+        mmin=fmin(mmin,(seconds()-d)*1.e9/n);
         pmin=fmin(pmin,(b-a)*1e9/n);
         cmin=fmin(cmin,(c-b)*1e6/loops);
     }
-    printf("%-10s   pairs %8.2f ns / 22   frustum %8.3f us / 2080   neighbours %8.2f ns / 22\n",k.name,pmin,cmin,bmin);
+    printf("%-10s   pairs %8.2f ns / 22   one moving %8.2f ns / 22   frustum %8.3f us / 2080   neighbours %8.2f ns / 22\n",k.name,pmin,mmin,cmin,bmin);
 }
 int main(void) {
     for(int level=0;level<=2;level++){
@@ -121,6 +130,6 @@ int main(void) {
         compare(k);
         bench(k);
     }
-    puts("100000 collision, 50000 neighbour and 2500 visibility cases per kernel passed");
+    puts("100000 collision, 200000 motion, 50000 neighbour and 2500 visibility cases per kernel passed");
     return 0;
 }
