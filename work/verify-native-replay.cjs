@@ -11,6 +11,7 @@ const modes=(env.GAME_MODES||'eight,sn').split(',')
 const hud=env.BENCH_HUD!=='0',sse2=env.TEST_SSE2==='1'
 const strokes=env.TEST_STROKES==='1'
 const budget=env.TEST_CACHE_MIB
+const paged=env.TEST_PAGED==='1'
 if(budget!==undefined)assert(/^\d{1,5}$/.test(budget))
 assert(sizes.every(s=>/^\d+x\d+$/.test(s)))
 assert(modes.every(s=>s==='eight'||s==='sn'))
@@ -26,6 +27,7 @@ for(const size of sizes)for(const mode of modes){
     if(strokes)args.push('--strokes')
     if(reference)args.push('--all','--uncached','--full-resolve')
     if(!reference && budget!==undefined)args.push('--cache-mib='+budget)
+    if(!reference && paged)args.push('--paged')
     if(!reference&&sse2)args.push('--sse2')
     if(hud)args.push('--hud')
     if(mode==='sn')args.push('--sn')
@@ -50,9 +52,18 @@ for(const size of sizes)for(const mode of modes){
     const restored=strokes?Number(log.match(/Strokes: 4, restored from underlay: (\d+)/)?.[1]):0
     assert.ok(Number.isFinite(restored))
     const unavailable=log.includes('Snapshot unavailable')
-    if(!reference && w*h*48>Number(budget)*1048576)assert(unavailable,'Ignoring the simulated cap')
+    const atlas=log.match(/Page atlas (\d+) x (\d+), (\d+) tiles, (\d+) bytes/)
+    let pages
+    if(atlas){
+      const usage=log.match(/Page usage: (\d+) peak, (\d+) overflows, (\d+) needed/)
+      pages={bytes:+atlas[4],capacity:+atlas[3],peak:+usage[1],overflow:+usage[2],demand:+usage[3]}
+      assert(pages.bytes===pages.capacity*64*64*12 && pages.peak<=pages.capacity)
+      if(budget!==undefined)assert(pages.bytes<=Number(budget)*1048576)
+    }
+    if(!reference && w*h*48>Number(budget)*1048576)assert(unavailable || pages,'Ignoring the simulated cap')
+    if(!reference && paged && budget===undefined)assert(pages,'Missing page cache')
     if(unavailable)assert.equal(Number(hits),0)
-    if(strokes && !reference && !unavailable && w<=2560 && h<=1440)assert.ok(restored>0)
+    if(strokes && !reference && !unavailable && !pages && w<=2560 && h<=1440)assert.ok(restored>0)
     let extraBytes=0
     if(strokes){
       const usage=[...log.matchAll(/Underlay view (\d+): (\d+) of (\d+) bytes, (\d+) regions, (\d+) extra bytes/g)]
@@ -64,15 +75,16 @@ for(const size of sizes)for(const mode of modes){
       if(extraBytes && budget!==undefined)assert(w*h*48+extraBytes<=Number(budget)*1048576)
       if(reference || unavailable || (w<=2560 && h<=1440))assert.equal(extraBytes,0)
     }
-    return {hashes,hits:Number(hits),restored,unavailable,extraBytes}
+    return {hashes,hits:Number(hits),restored,unavailable,extraBytes,pages}
   }
   const a=capture(true),b=capture(false)
   assert.equal(a.hashes.length,b.hashes.length)
   const errors=a.hashes.map((x,i)=>x===b.hashes[i]?-1:i).filter(x=>x!==-1)
   const run={size,mode,frames:a.hashes.length,reused:b.hits,restored:b.restored,errors}
+  if(b.pages)run.pages=b.pages
   if(strokes)run.extraBytes=b.extraBytes
   if(b.unavailable)run.fallback=true
-  else if(w*h*4<=36000000)assert(run.reused>100)
+  else if(w*h*4<=36000000 && !b.pages?.overflow)assert(run.reused>100)
   if(errors.length&&!bad){
     const frame=errors[0],ref=capture(true,frame),output=capture(false,frame)
     let changes=0,max=0,x0=w,x1=-1,y0=h,y1=-1

@@ -1,5 +1,6 @@
 #include "kernel.h"
 #include "regions.h"
+#include "pages.h"
 #include <stdio.h>
 #include <assert.h>
 #include <time.h>
@@ -167,7 +168,70 @@ static void bench(Kernel k){
     }
     printf("%-10s   pairs %8.2f ns / 22   one moving %8.2f ns / 22   frustum %8.3f us / 2080   neighbours %8.2f ns / 22\n",k.name,pmin,mmin,cmin,bmin);
 }
+static void check_pages(void){
+    static PageMap p;
+    static TileMask request,seen;
+    static RectStamp rect[PAGE_LIMIT];
+    static int atlas[PAGE_LIMIT];
+    unsigned overflow=0;
+    // Deliberately cross both word boundaries, partial top/right tiles,
+    // camera changes and many frames where eviction and reuse interleave.
+    for(int j=0;j<960;j++){
+        int w=j<320?8323:j<640?7680:2394,h=j<320?2213:j<640?4320:1446;
+        int cols=(w+63)>>6,rows=(h+63)>>6;
+        unsigned edge=j<320?17:j<640?48:12;
+        if(!(j%320)){page_reset(&p,edge);memset(atlas,0xff,sizeof atlas);}
+        int side=(int)edge*64;
+        memset(request,0,sizeof request);
+        unsigned count=(j%11)?edge*edge/2:edge*edge*3;
+        for(unsigned q=0;q<count;q++){
+            randf();
+            int x=(seed&65535)%cols,y=(seed>>16)%rows;
+            request[y][x>>6]|=UINT64_C(1)<<(x&63);
+        }
+        int n=page_batch(&p,request,rect,w,h,1);
+        if(n<0){
+            overflow++;
+            assert(p.left==edge*edge);
+            assert(!page_batch(&p,request,rect,w,h,0));
+            continue;
+        }
+        for(int save=1;save>=0;save--){
+            if(!save)n=page_batch(&p,request,rect,w,h,0);
+            assert(n>=0 && n<=PAGE_LIMIT);
+            memset(seen,0,sizeof seen);
+            const int dw=save?side:w,dh=save?side:h;
+            for(int i=0;i<n;i++){
+                RectStamp b=rect[i];
+                int x0=lroundf((1+b.x0)*dw*.5f),y0=lroundf((1-b.y1)*dh*.5f);
+                int x1=lroundf((1+b.x1)*dw*.5f),y1=lroundf((1-b.y0)*dh*.5f);
+                assert(x0>=0 && y0>=0 && x0<x1 && y0<y1 && x1<=dw && y1<=dh);
+                int oy=(int)b.pad[1],ox=(int)b.pad[0];
+                int bottom=save?y1+oy:y1,ay=save?y0:y0+oy;
+                assert(bottom<=h && bottom>0 && (h-bottom)%64==0 && y1-y0==(bottom>64?64:bottom));
+                assert(ay>=0 && ay<side && ay%64==0);
+                int y=(h-bottom)/64;
+                for(int dx=x0;dx<x1;dx+=64){
+                    int ax=save?dx:dx+ox,left=save?dx+ox:dx;
+                    assert(left>=0 && left<w && left%64==0 && ax>=0 && ax<side && ax%64==0);
+                    assert(x1-dx>=64?left+64<=w:left+x1-dx==w);
+                    int x=left/64,k=ay/64*edge+ax/64;
+                    uint64_t bit=UINT64_C(1)<<(x&63);
+                    assert(!(seen[y][x>>6]&bit) && (request[y][x>>6]&bit));
+                    seen[y][x>>6]|=bit;
+                    if(save)atlas[k]=y*cols+x;
+                    else assert(atlas[k]==y*cols+x);
+                }
+            }
+            if(!save)assert(!memcmp(seen,request,sizeof seen));
+        }
+        assert(!page_batch(&p,request,rect,w,h,1));
+    }
+    assert(overflow>50 && overflow==p.overflow);
+    printf("960 page transitions, %u forced overflows, all retained samples accounted for\n",overflow);
+}
 int main(void) {
+    check_pages();
     check_regions();
     for(int level=0;level<=2;level++){
         Kernel k=select_kernel(level);

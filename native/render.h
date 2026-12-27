@@ -92,9 +92,15 @@ static void draw_match(void){
     if(history.active)cache.track=0;
     else prepare_tiles(play.phase==AIMING);
     D3D12_RECT shadow=shadow_bounds();
-    if(history.active){upload_frame();static_scene();cache.misses++;}
-    else room_or_cache();
-    plan_layers();
+    if(cache.paged && cache.track){
+        memcpy(cache.foreground,cache.shadow,cache.rows*sizeof(cache.shadow[0]));
+        plan_layers();
+        paged_room();
+    }else{
+        if(history.active){upload_frame();static_scene();cache.misses++;}
+        else room_or_cache();
+        plan_layers();
+    }
     cue_shadow(shadow);
     if(!cache.track||!cache.baked_bodies)quads(BALL,(int)gpu_data[32]);
     quads(CONTACT,(int)gpu_data[32]);

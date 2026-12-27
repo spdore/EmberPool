@@ -54,10 +54,13 @@ static Image image_alloc(int w,int h,DXGI_FORMAT fmt,int n,int faces,D3D12_RESOU
 static Image canvas_image(int w,int h,DXGI_FORMAT fmt,int faces,int n) {
     return image_alloc(w,h,fmt,n,faces,D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,COLOR_WRITES);
 }
-static Image depth_image(int w,int h,int index) {
-    Image depth=image_alloc(w,h,DEPTH,1,1,D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,DEPTH_WRITES);
+static void depth_view(int index,Image depth) {
     D3D12_DEPTH_STENCIL_VIEW_DESC view={.Format=DEPTH,.ViewDimension=depth.ms>1?D3D12_DSV_DIMENSION_TEXTURE2DMS:D3D12_DSV_DIMENSION_TEXTURE2D};
     DEV(CreateDepthStencilView,depth.r,&view,descriptor(&dsvs,index));
+}
+static Image depth_image(int w,int h,int index) {
+    Image depth=image_alloc(w,h,DEPTH,1,1,D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,DEPTH_WRITES);
+    depth_view(index,depth);
     return depth;
 }
 static void write_view(unsigned index,Image im,unsigned face,unsigned mip){

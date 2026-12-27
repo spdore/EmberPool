@@ -8,7 +8,7 @@ enum Pass {
     MIP_LDR,MIP_GAMMA,MIP_R,MIP_HDR,SURFACES,GRAINS,RESOLVE,TILE_RESOLVE,TEMPORAL,RESTORE,RESTORE_COLOR,
     FLOOR,DEPTH_ONLY,LOUNGE,GLASS,BOTTLE,ART,FIXTURE,FRAME,BED,RAILS,SHAFT,CUE,
     BALL,CONTACT,STAMP,GLOW,PATH,TOP_PATH,PULSE,RUB,DUST,OVERLAY,
-    WALL_PLAIN,WALL_WOOD,WALL_LAMP,PASS_COUNT
+    WALL_PLAIN,WALL_WOOD,WALL_LAMP,CAPTURE_PAGE,RESTORE_PAGE,PASS_COUNT
 };
 static ID3D12PipelineState *pipe[PASS_COUNT];
 #include "counters.h"
@@ -134,6 +134,10 @@ static void pipelines_init(void) {
     if(keep_backbuffers)make_pipe(&batch,TILE_RESOLVE,"vs_tile","ps_resolve_tile",STAMPS,0,Z_NONE,OPAQUE,RGBA);
     make_pipe(&batch,RESTORE,"vs_tile","ps_restore",STAMPS,0,Z_ALL,OPAQUE,HDR);
     if(coverage==1)make_pipe(&batch,RESTORE_COLOR,"vs_tile","ps_restore_color",STAMPS,0,Z_NONE,OPAQUE,HDR);
+    if(coverage==1 && !temporal){
+        make_pipe(&batch,CAPTURE_PAGE,"vs_page","ps_capture_page",STAMPS,0,Z_ALL,OPAQUE,HDR);
+        make_pipe(&batch,RESTORE_PAGE,"vs_page","ps_restore_page",STAMPS,0,Z_ALL,OPAQUE,HDR);
+    }
     make_pipe(&batch,FLOOR,"vs_inst","ps_floor",MODEL,1,Z_FRONT,OPAQUE,HDR);
     make_pipe(&batch,DEPTH_ONLY,"vs_depth",NULL,MODEL,1,Z_FRONT,LIGHTLESS,HDR);
     make_pipe(&batch,LOUNGE,"vs_inst","ps_lounge",MODEL,1,Z_MATCH,OPAQUE,HDR);

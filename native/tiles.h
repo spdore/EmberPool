@@ -5,6 +5,8 @@
 // native D32F and RGBA16F samples at exactly the same integer coordinates.
 #define TILE 64
 #include "regions.h"
+#include "pages.h"
+_Static_assert(TILE==PAGE_EDGE,"Page and damage tiles must match");
 typedef struct {double x0,y0,x1,y1;} Region;
 typedef struct {uint64_t bits[ROW_WORDS]; int bottom,top;} TileRect;
 typedef struct {
@@ -15,6 +17,9 @@ typedef struct {
 static struct {
     Image color,depth;
     TileMask mask,shown[BACKBUFFERS],shadow;
+    TileMask foreground,required;
+    PageMap pages;
+    int paged,request_pages;
     unsigned valid,live;
     TileRect ball[22];
     UnderBall under[22*16];
@@ -60,15 +65,44 @@ static void free_cache(void){
     cache.spare=0;
     RELEASE(cache.color.r);RELEASE(cache.depth.r);
 }
+static int reserve_pages(uint64_t samples_needed){
+    if(temporal || coverage!=1)return 0;
+    int edge=(int)ceil(sqrt((double)samples_needed)*.5/TILE);
+    if(edge>PAGE_MAX)edge=PAGE_MAX;
+    for(;edge>=8;edge=(3*edge)/4){
+        int side=edge*TILE;
+        if(!cache_fits((uint64_t)side*side))continue;
+        cache.color=create_image(side,side,HDR,1,1,D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,SAMPLING,1);
+        if(cache.color.r)cache.depth=create_image(side,side,DEPTH,1,1,D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,SAMPLING,1);
+        if(!cache.color.r || !cache.depth.r){
+            free_cache();
+            continue;
+        }
+        read_view(14,cache.color);read_view(15,cache.depth);
+        // The two scene views alias the temporal table only in the
+        // non-temporal pipeline, after initialization of the room probe.
+        read_view(17,scene_color);read_view(18,scene_depth);
+        write_view(8,cache.color,0,0);
+        depth_view(3,cache.depth);
+        cache.pages.peak=cache.pages.overflow=cache.pages.demand=0;
+        page_reset(&cache.pages,edge);
+        cache.paged=cache.ready=1;
+        log_line("Page atlas %d x %d, %u tiles, %u bytes",side,side,edge*edge,
+                 side*side*(HDR==DXGI_FORMAT_R11G11B10_FLOAT?8:12));
+        return 1;
+    }
+    return 0;
+}
 static void reset_cache(int w,int h){
     cache.ready=cache.age=cache.track=cache.valid=cache.baked_bodies=0;
+    cache.paged=0;
     cache.saved=0;
     cache.w=w;cache.h=h;
     cache.cols=(w+TILE-1)/TILE;
     cache.rows=(h+TILE-1)/TILE;
     uint64_t pixels=(uint64_t)w*h*coverage;
     int possible=cache.enabled && pixels<=36000000 && cache.cols<=MAX_COLS && cache.rows<=MAX_ROWS;
-    if(possible && cache_fits(pixels)){
+    if(possible && !cache.request_pages && cache_fits(pixels)){
         cache.color=create_image(w,h,HDR,1,1,D3D12_RESOURCE_FLAG_NONE,SAMPLING,1);
         if(cache.color.r)cache.depth=create_image(w,h,DEPTH,1,1,D3D12_RESOURCE_FLAG_NONE,SAMPLING,1);
         if(cache.color.r && cache.depth.r){
@@ -79,6 +113,7 @@ static void reset_cache(int w,int h){
         }
         free_cache();
     }
+    if(possible && reserve_pages(pixels))return;
     // Drop obsolete descriptors after a resize to an uncached mode.
     read_view(14,(Image){.format=HDR,.levels=1,.ms=coverage});
     read_view(15,(Image){.format=DXGI_FORMAT_R32_FLOAT,.levels=1,.ms=coverage});
@@ -120,7 +155,7 @@ static inline void include_tiles(TileMask tiles,TileRect r){
         for(int w=0;w<ROW_WORDS;w++)tiles[y][w]|=r.bits[w];
 }
 static void mark(Region b){
-    if(cache.track)include_tiles(cache.mask,footprint(b));
+    if(cache.track)include_tiles(cache.paged?cache.foreground:cache.mask,footprint(b));
 }
 static void mark_all(void){
     mark((Region){0,0,gpu_w,gpu_h});
@@ -366,7 +401,7 @@ static void prepare_tiles(int aiming) {
     // During aim the opaque ball pass can precede the shaft shadow. The
     // latter only touches samples whose depth is equal to the bare felt.
     // Contacts remain in their original blend order after the shaft.
-    if(cache.age<2)cache.baked_bodies=cache.age==1 && aiming;
+    if(cache.age<2)cache.baked_bodies=cache.age==1 && aiming && !cache.paged;
     else if(cache.baked_bodies && memcmp(cache.objects,gpu_data+32,sizeof cache.objects)){
         cache.baked_bodies=0;
         if(cache.saved){
@@ -402,5 +437,56 @@ static void room_or_cache(void){
     }
     cache.depth_dirty=0;
     if(cache.track)memcpy(cache.mask,cache.shadow,cache.rows*sizeof(cache.mask[0]));
+}
+static void save_pages(unsigned count){
+    if(!count)return;
+    change(scene_color.r,COLOR_WRITES,SAMPLING);
+    change(scene_depth.r,DEPTH_WRITES,SAMPLING);
+    change(cache.color.r,SAMPLING,COLOR_WRITES);
+    change(cache.depth.r,SAMPLING,DEPTH_WRITES);
+    target(8,3,cache.color.w,cache.color.h,0);
+    CMD(SetGraphicsRootDescriptorTable,3,sampled(17));
+    draw_dynamic(CAPTURE_PAGE,cache.spans,count);
+    CMD(SetGraphicsRootDescriptorTable,3,sampled(16));
+    change(cache.color.r,COLOR_WRITES,SAMPLING);
+    change(cache.depth.r,DEPTH_WRITES,SAMPLING);
+    change(scene_color.r,SAMPLING,COLOR_WRITES);
+    change(scene_depth.r,SAMPLING,DEPTH_WRITES);
+    target(4,0,gpu_w,gpu_h,0);
+}
+// Only the bare surface under the foreground and live balls needs an
+// immutable copy. Unchanged balls can stay on the main surface. Repaint
+// any contact that overlaps a restored tile, including its neighbours.
+static void paged_room(void){
+    size_t bytes=cache.rows*sizeof(cache.mask[0]);
+    if(cache.age==2){
+        for(int y=0;y<cache.rows;y++)for(int k=0;k<ROW_WORDS;k++)
+            cache.mask[y][k]|=cache.shadow[y][k];
+        refresh_balls();
+        upload_frame();
+        target(4,0,gpu_w,gpu_h,0);
+        int n=page_batch(&cache.pages,cache.mask,cache.spans,gpu_w,gpu_h,0);
+        draw_dynamic(RESTORE_PAGE,cache.spans,n);
+        cache.hits++;
+    }else{
+        page_reset(&cache.pages,cache.pages.edge);
+        upload_frame();
+        static_scene();
+        locate_balls();
+        cache.misses++;
+    }
+    // All retired locations have been cleaned above. A newly requested
+    // location could not have been covered by the preceding frame.
+    memcpy(cache.required,cache.foreground,bytes);
+    for(unsigned m=cache.live;m;m&=m-1)
+        include_tiles(cache.required,cache.ball[__builtin_ctz(m)]);
+    int copies=page_batch(&cache.pages,cache.required,cache.spans,gpu_w,gpu_h,1);
+    if(copies<0){
+        // This frame is valid, but the next one must rebuild the room.
+        cache.age=cache.track=cache.valid=0;
+        return;
+    }
+    save_pages(copies);
+    memcpy(cache.mask,cache.foreground,bytes);
 }
 #endif

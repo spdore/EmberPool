@@ -44,7 +44,8 @@ static void counters_finish(const char *scene){
         [SHAFT]="shadow",[CUE]="cue",[BALL]="ball",[CONTACT]="contact",[STAMP]="stamp",
         [GLOW]="glow",[PATH]="path",[TOP_PATH]="path2",[PULSE]="skill",[RUB]="rub",
         [DUST]="dust",[TEMPORAL]="temporal",[RESOLVE]="resolve",[OVERLAY]="HUD",
-        [WALL_PLAIN]="plain",[WALL_WOOD]="wood",[WALL_LAMP]="lamp"
+        [WALL_PLAIN]="plain",[WALL_WOOD]="wood",[WALL_LAMP]="lamp",
+        [CAPTURE_PAGE]="save-page",[RESTORE_PAGE]="load-page"
     };
     counts.active=0;
     if(!counts.count || counts.open)fatal("Invalid pipeline counters");

@@ -197,6 +197,7 @@ static void run(LPWSTR args,double start){
     kernel=select_kernel(wcsstr(args,L"--sse2")?1:2);
     use_frustum=!wcsstr(args,L"--all");
     cache.enabled=!wcsstr(args,L"--uncached")&&!wcsstr(args,L"--profile");
+    cache.request_pages=wcsstr(args,L"--paged")!=NULL;
     cache.skip_underlay=headless && wcsstr(args,L"--no-underlay")!=NULL;
     const wchar_t *budget=headless?wcsstr(args,L"--cache-mib="):NULL;
     cache.ceiling=budget?(uint64_t)wcstoul(budget+12,NULL,10)<<20:UINT64_MAX;
@@ -227,5 +228,7 @@ static void run(LPWSTR args,double start){
     else if(headless)tests(args,start);
     else play_local(args);
     drain();
+    if(cache.paged)log_line("Page usage: %u peak, %u overflows, %u needed",cache.pages.peak,cache.pages.overflow,
+        cache.pages.overflow?cache.pages.demand:cache.pages.peak);
     predictions_stop();
 }
