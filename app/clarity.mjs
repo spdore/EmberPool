@@ -152,6 +152,7 @@ export function createFrame(gl,viewport) {
     slot=1-slot
   }
   return {draw,finish,ready,submit,resize,viewport,base,
+    saveBare:()=>base.saveBare(fbo),
     save:()=>base.save(fbo),
     get scale(){return scale},get hdr(){return hdr},
     get pixels(){return [width,height]},get bytes(){return width*height*(hdr?12:8)}}

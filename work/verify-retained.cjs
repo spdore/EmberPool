@@ -180,5 +180,6 @@ module.exports=async({win,w,wait})=>{
   report.restore=await w.executeJavaScript('('+restore.toString()+')()',true)
   fs.writeFileSync('work/reports/retained-check.json',JSON.stringify(report,null,2))
   fs.appendFileSync('work/test.log',JSON.stringify(report)+'\n')
-  assert.equal(report.different,0)
+  assert.equal(report.changed,0)
+  assert(report.cache.restored>0 && report.cache.saved>=report.cache.restored)
 }

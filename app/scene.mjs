@@ -199,7 +199,7 @@ export function render(g,s,delta){
   const pulse=effect(g,s)
   const chalking=s.phase==='aim' && s.time-s.chalkAt<1.18
   const reused=frame.draw(data,deck,stick?transform:null,drawGuide?paths:null,!!pulse||chalking,
-    s.phase==='aim' && !s.top)
+    s.phase==='aim')
   gpu.begin(!frame.base.repeated)
   if(frame.base.repeated){
     frame.finish()
@@ -217,6 +217,7 @@ export function render(g,s,delta){
     // Opaque balls hide the shaft shadow. Save their exact depth so
     // EQUAL still applies the shadow only to uncovered felt samples.
     if(frame.base.bodies){
+      frame.saveBare()
       gl.disable(gl.BLEND)
       gl.depthMask(true)
       quad(p.balls,g.b.length)

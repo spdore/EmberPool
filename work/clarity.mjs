@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { frameSize, filterTexture } from '../app/clarity.mjs'
 import { background, coverage } from '../app/engine/retained.mjs'
+import { underlay } from '../app/engine/underlay.mjs'
 import { frameFloats } from '../app/engine/gpu.mjs'
 import { projection, writeCamera } from '../app/engine/camera.mjs'
 
@@ -131,6 +132,38 @@ test('a hidden moving sphere can still affect lighting inside the frame',()=>{
   const next=view.slice()
   next[40]=1.4
   assert.equal(area.balls(next,false,view),4)
+})
+
+test('the rack atlas covers visible sphere silhouettes including shifted and clipped projections',()=>{
+  const view=new Float32Array(frameFloats),w=2386,h=1446,size=512
+  for(const ortho of [false,true]){
+    writeCamera(view,projection([0,0,0],[0,0,-1],[0,1,0],.65,w/h,ortho,.15))
+    view[32]=22
+    for(let i=0;i<22;i++)view.set([i===0?-1.077:(i%6-2)*.066,i===1?.55:.055*(i%4),-1-i*.002,.029],40+i*4)
+    const list=underlay(view,w,h,size)
+    assert(list && list.length>1)
+    for(const box of list){
+      const {x,y,l,s,w:dx,h:dy}=box
+      assert(x>=0 && y>=0 && dx>0 && dy>0 && x+dx<=size && y+dy<=size)
+      assert(l>=0 && s>=0 && l+dx<=w && s+dy<=h)
+      for(const q of list)if(box!==q)
+        assert(x+dx<=q.x || x>=q.x+q.w || y+dy<=q.y || y>=q.y+q.h)
+    }
+    for(let i=40;i<128;i+=4)for(let j=0;j<480;j++){
+      const t=j/240-1,r=view[i+3],radius=r*Math.sqrt(1-t*t)
+      const scale=ortho?1:1/(-view[i+2]+r*t)
+      const x=w*.5*(1+view[16]*scale*(view[i]+radius*Math.cos(j*2.4)))
+      const y=h*.5*(1+view[11]+view[17]*scale*(view[i+1]+radius*Math.sin(j*2.4)))
+      if(x>=0 && x<w && y>=0 && y<h)
+        assert(list.some(q=>x>=q.l && x<q.l+q.w && y>=q.s && y<q.s+q.h))
+    }
+    assert.equal(underlay(view,w,h,8),null)
+    view[32]=1
+    view.set([0,0,-.03,.03],40)
+    assert.equal(underlay(view,w,h,size),null)
+    view.set([0,0,2,.03],40)
+    assert.deepEqual(underlay(view,w,h,size),[])
+  }
 })
 
 test('frame size uses physical pixels even above 200 percent DPI', () => {

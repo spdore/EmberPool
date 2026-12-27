@@ -1,4 +1,5 @@
 import { coverage } from './coverage.mjs'
+import { underlay } from './underlay.mjs'
 import { frameFloats } from './gpu.mjs'
 export { coverage }
 
@@ -39,10 +40,21 @@ export function background(gl,restore,colorPass) {
   gl.bindVertexArray(null)
   let fbo,color,depth,width,height,hdr,damage,prior,age=0,cacheable,depthFormat,textureCache
   let resolved,image,repeated=false,bodies=false,depthDirty=false
+  let patch,baseColor,baseDepth,side,boxes
   let lastMain,lastTop,hadCue,animated
   const pose=new Float32Array(frameFloats),model=new Float32Array(16)
-  const stats={hits:0,captures:0,repeats:0,bytes:0,enabled:true}
+  const stats={hits:0,captures:0,repeats:0,bytes:0,enabled:true,saved:0,restored:0}
+  function freePatch(){
+    if(patch){
+      gl.deleteFramebuffer(patch)
+      gl.deleteRenderbuffer(baseColor)
+      gl.deleteRenderbuffer(baseDepth)
+      patch=baseColor=baseDepth=null
+    }
+    boxes=null
+  }
   function release(){
+    freePatch()
     if(fbo) {
       gl.deleteFramebuffer(fbo)
       if(textureCache){
@@ -70,6 +82,8 @@ export function background(gl,restore,colorPass) {
     depthFormat=z
     textureCache=!!restore && z===gl.DEPTH_COMPONENT32F
     damage=coverage(w,h,textureCache?64:96)
+    // At most 704² samples including depth, just under 5.7 MiB.
+    side=min(704,Math.max(192,32*Math.ceil(Math.sqrt(w*h/18)/32)))
     stats.bytes=0
     // Avoid reserving another 380 MiB on large 4K displays.
     cacheable=w*h<=16777216
@@ -133,6 +147,37 @@ export function background(gl,restore,colorPass) {
     // Blit matching formats so coplanar shaft and contact shadows agree.
     gl.blitFramebuffer(x,y,right,top,x,y,right,top,gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT,gl.NEAREST)
   }
+  function transfer(save,output){
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,save?output:patch)
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,save?patch:fbo)
+    const mask=gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT
+    for(const {l,s,w,h,x,y} of boxes){
+      if(save)gl.blitFramebuffer(l,s,l+w,s+h,x,y,x+w,y+h,mask,gl.NEAREST)
+      else gl.blitFramebuffer(x,y,x+w,y+h,l,s,l+w,s+h,mask,gl.NEAREST)
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER,output)
+  }
+  function saveBare(output){
+    if(age!==1 || !bodies || !side)return
+    boxes=underlay(pose,width,height,side)
+    if(!boxes)return
+    if(!patch){
+      patch=gl.createFramebuffer()
+      if(!patch){boxes=null;side=0;return}
+      gl.bindFramebuffer(gl.FRAMEBUFFER,patch)
+      baseColor=storage(hdr?gl.RGBA16F:gl.RGBA8,gl.COLOR_ATTACHMENT0,side,side)
+      baseDepth=storage(depthFormat,gl.DEPTH_ATTACHMENT,side,side)
+      if(!baseColor || !baseDepth || gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE){
+        freePatch()
+        side=0
+        gl.bindFramebuffer(gl.FRAMEBUFFER,output)
+        return
+      }
+      stats.bytes+=side*side*(hdr?12:8)
+    }
+    transfer(true,output)
+    stats.saved++
+  }
   function tiles(pass,union){
     const n=damage.pack(union)
     if(!n)return
@@ -167,13 +212,22 @@ export function background(gl,restore,colorPass) {
     const unchanged=age===2 && equal(view,pose,32)
     // A perspective close-up can cover hundreds of thousands of samples
     // with just the white ball. Save opaque spheres with the room while
-    // aiming. Reseed without them on the first change to any position,
+    // aiming. Restore the bare rack on the first change to any position,
     // radius, dye or quaternion (including network corrections).
+    let previous=pose
     if(age===2 && bodies && !unchanged){
-      age=1
-      stationary=false
+      if(boxes){
+        transfer(false,output)
+        boxes=null
+        bodies=false
+        previous=null // Erase every old sphere before drawing the new rack.
+        stats.restored++
+      }else{
+        age=1
+        stationary=false
+      }
     }
-    const preserved=age===2?damage.balls(view,unchanged,pose):0
+    const preserved=age===2?damage.balls(view,unchanged,previous):0
     pose.set(view)
     if(cue)model.set(cue)
     hadCue=!!cue
@@ -185,7 +239,10 @@ export function background(gl,restore,colorPass) {
       gl.bindFramebuffer(gl.FRAMEBUFFER,output)
       if(!cacheable)age=0
     }
-    if(age!==2)bodies=age===1 && !!stationary
+    if(age!==2){
+      bodies=age===1 && !!stationary
+      boxes=null
+    }
     if(age===1)damage.locate(view)
     if(age===2) {
       // All 22 skip bits fit exactly in the unused FP32 lane of state.
@@ -234,7 +291,7 @@ export function background(gl,restore,colorPass) {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER,null)
     }
   }
-  return {begin,resize,save,present,stats,get repeated(){return repeated},get bodies(){return bodies},
+  return {begin,resize,saveBare,save,present,stats,get repeated(){return repeated},get bodies(){return bodies},
     invalidateDepth(){depthDirty=true},
     get tracked(){return age?damage:null},get damage(){return damage}}
 }
