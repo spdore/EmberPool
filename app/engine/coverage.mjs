@@ -13,9 +13,11 @@ export function coverage(width,height,tile=96) {
     cells.fill(0)
   }
   function reset() {
-    loX=width
-    loY=height
-    hiX=hiY=0
+    // A primitive fully outside the view must stay outside even after
+    // the three-sample filter guard is added to its bounding box.
+    loX=width+tile
+    loY=height+tile
+    hiX=hiY=-tile
   }
   function bound(x,y,z,r=0) {
     const c=eye
@@ -84,19 +86,45 @@ export function coverage(width,height,tile=96) {
   function include(i){
     rectangle(boxes[i],boxes[i+1],boxes[i+2],boxes[i+3])
   }
-  function balls(view,unchanged){
+  function affectedBalls(view,prior){
+    if(!prior)return 0x3fffff
+    for(let i=32;i<40;i++)if(view[i]!==prior[i])return 0x3fffff
+    // Only a ball within sqrt(30) radii of a surface point can affect
+    // that fragment. The xz projection and 6.5 radius bound also cover
+    // a dropping neighbour and the short ray used for glossy reflections.
+    const end=40+4*view[32],range=6.5*6.5*view[22]*view[22]
+    let touched=0
+    for(let i=40;i<end;i+=4){
+      let changed=false
+      for(let j=i;j<i+4;j++){
+        if(view[j]!==prior[j] || view[j+88]!==prior[j+88] || view[j+176]!==prior[j+176]){
+          changed=true
+          break
+        }
+      }
+      if(!changed)continue
+      touched|=1<<((i-40)>>2)
+      for(let k=40,bit=1;k<end;k+=4,bit<<=1){
+        if(touched&bit)continue
+        const ax=prior[k]-prior[i],az=prior[k+2]-prior[i+2]
+        const bx=view[k]-view[i],bz=view[k+2]-view[i+2]
+        if(ax*ax+az*az<=range || bx*bx+bz*bz<=range)touched|=bit
+      }
+    }
+    return touched
+  }
+  function balls(view,unchanged,prior){
+    let affected=0
     if(!unchanged){
-      // A moving ball affects light and reflections on its neighbours.
-      // Refresh both footprints, even when a ball has just disappeared.
-      for(let m=live;m;m&=m-1)include(4*(31-Math.clz32(m&-m)))
+      affected=affectedBalls(view,prior)
+      for(let m=live&affected;m;m&=m-1)include(4*(31-clz32(m&-m)))
       locate(view)
-      for(let m=live;m;m&=m-1)include(4*(31-Math.clz32(m&-m)))
-      return 0
+      for(let m=live&affected;m;m&=m-1)include(4*(31-clz32(m&-m)))
     }
     eye=view
     // This is the only moving pass drawn underneath the balls.
     if(view[25]!==4)shade()
-    let keep=live,before
+    let keep=live&~affected,before
     do{
       before=keep
       for(let m=before;m;m&=m-1){

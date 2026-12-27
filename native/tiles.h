@@ -35,7 +35,9 @@ static void reset_cache(int w,int h){
     read_view(15,cache.depth);
     cache.ready=1;
 }
-static Region no_region(void){return (Region){gpu_w,gpu_h,0.,0.};}
+// Keep the empty bounds beyond the guard band, or wholly off-screen
+// objects would invalidate a tile along the nearest edge every frame.
+static Region no_region(void){return (Region){gpu_w+TILE,gpu_h+TILE,-TILE,-TILE};}
 static void include_point(Region *b,double x,double y,double z,double r){
     V3 q=sub3(v3(x,y,z),lens.eye);
     double a=dot3(lens.right,q),c=dot3(lens.up,q),d=dot3(lens.forward,q);

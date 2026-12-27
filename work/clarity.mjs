@@ -90,6 +90,49 @@ test('restoring one contact also repairs overlapping neighbours up to slot 21',(
   assert(bounds.some(([x,,u])=>x<1126 && u>1126),'dropped ball left a stale footprint')
 })
 
+test('one moving ball invalidates both sets of neighbours but leaves distant objects in place',()=>{
+  const prior=new Float32Array(frameFloats)
+  writeCamera(prior,projection([0,2,0],[0,-1,0],[0,0,-1],1,2,true))
+  prior[22]=.03
+  prior[25]=4
+  prior[32]=22
+  for(const [id,x] of [[0,-.62],[3,-.5],[5,.5],[8,-1.3],[21,1.4]])prior.set([x,.03,0,.03],40+4*id)
+  const bit=id=>1<<id
+  function verify(update,expected){
+    const v=prior.slice(),area=coverage(4096,2048,32)
+    area.start(prior)
+    area.locate(prior)
+    update(v)
+    assert.equal(area.balls(v,false,prior),expected)
+    const bounds=[]
+    area.regions((...r)=>bounds.push(r))
+    assert(bounds.length)
+    if(expected&bit(21))assert(!bounds.some(([l,,r])=>l<=3481 && r>=3481))
+  }
+  verify(v=>{v[40]=.61},bit(8)|bit(21))
+  verify(v=>{v[43]=0},bit(5)|bit(8)|bit(21))
+  verify(v=>{v[40+3*4+88]=.4},bit(5)|bit(8)|bit(21))
+  verify(v=>{v[40+21*4+176]=.1},bit(0)|bit(3)|bit(5)|bit(8))
+  verify(v=>{v[36]=.123},0)
+  verify(v=>{v[32]=16},0)
+})
+
+test('a hidden moving sphere can still affect lighting inside the frame',()=>{
+  const view=new Float32Array(frameFloats)
+  writeCamera(view,projection([0,2,0],[0,-1,0],[0,0,-1],1,1,true))
+  view[22]=.03
+  view[25]=4
+  view[32]=3
+  view.set([1.114,.03,0,.03, .987,.03,0,.03, -.83,.03,0,.03],40)
+  const area=coverage(2048,2048,16)
+  area.start(view)
+  area.locate(view)
+  assert.equal(area.balls(view,true),6)
+  const next=view.slice()
+  next[40]=1.4
+  assert.equal(area.balls(next,false,view),4)
+})
+
 test('frame size uses physical pixels even above 200 percent DPI', () => {
   for (const dpi of [1, 1.25, 1.5, 2, 2.5, 3]) {
     const { w, h, samples } = frameSize(1536, 864, dpi, 16384)

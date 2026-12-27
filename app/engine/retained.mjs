@@ -173,6 +173,7 @@ export function background(gl,restore,colorPass) {
       age=1
       stationary=false
     }
+    const preserved=age===2?damage.balls(view,unchanged,pose):0
     pose.set(view)
     if(cue)model.set(cue)
     hadCue=!!cue
@@ -188,7 +189,7 @@ export function background(gl,restore,colorPass) {
     if(age===1)damage.locate(view)
     if(age===2) {
       // All 22 skip bits fit exactly in the unused FP32 lane of state.
-      view[34]=damage.balls(view,unchanged)
+      view[34]=preserved
       if(textureCache && bodies && !depthDirty && colorPass){
         gl.disable(gl.DEPTH_TEST)
         tiles(colorPass,false)

@@ -97,6 +97,37 @@ function compare() {
       }
     }
   }
+  // Sparse motion amid a spread-out rack. The old neighbour may be off
+  // screen, slotted last or at the far side of the table after a correction.
+  for(const mode of ['eight','sn']){
+    debugGame().start(mode)
+    if(debugGame().s.phase==='hand')document.querySelector('#ready').click()
+    const {g,s,render}=debugGame()
+    Object.assign(s,{phase:'roll',top:true,guide:false,time:20,holdView:false,mapZoom:1})
+    const draw=()=>{s.snap=true;render(g,s,0)}
+    for(const [id,v] of g.b.entries()){
+      v.x=(id%4-1.5)*.28
+      v.z=(Math.floor(id/4)-2.5)*.38
+      v.off=false;v.view.drop=0
+    }
+    for(let i=0;i<12;i++){
+      cache.enabled=true
+      draw();draw();draw()
+      const hits=cache.hits
+      const b=g.b[i%3===0?g.b.length-1:0]
+      for(let j=0;j<8;j++){
+        const n=i*8+j
+        b.x=.415*Math.sin(n*.163)
+        b.z=.87*Math.sin(n*.271)
+        b.view.q.set([Math.sin(n*.21),0,0,Math.cos(n*.21)])
+        b.off=i===6 && j>=3
+        b.view.drop=b.off?(j-2)/5:0
+        draw()
+      }
+      if(cache.hits-hits!==8)throw Error('Missing sparse updates')
+      compareFull(draw,mode,'sparse',i)
+    }
+  }
   // The camera and balls stay fixed. Guide uploads, time-based overlays,
   // and their disappearance must each invalidate the previous image.
   debugGame().start('skill')
