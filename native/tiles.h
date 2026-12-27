@@ -87,34 +87,49 @@ static void locate_balls(void){
         if(cache.ball[j].top)cache.live|=1u<<j;
     }
 }
-static void mark_balls(void){
-    for(unsigned m=cache.live;m;m&=m-1)include_tiles(cache.mask,cache.ball[__builtin_ctz(m)]);
+static void mark_balls(unsigned affected){
+    for(unsigned m=cache.live&affected;m;m&=m-1)include_tiles(cache.mask,cache.ball[__builtin_ctz(m)]);
 }
-static int touches(TileRect r){
+static unsigned changed_balls(void){
+    const float *a=cache.objects,*b=gpu_data+32;
+    if(memcmp(a,b,8*sizeof(float)))return 0x3fffffu;
+    unsigned changed=0;
+    for(unsigned j=0;j<(unsigned)b[0];j++){
+        unsigned k=8+4*j;
+        if(memcmp(a+k,b+k,16) || memcmp(a+k+88,b+k+88,16) || memcmp(a+k+176,b+k+176,16)){
+            uint32_t previous,now;
+            memcpy(&previous,a+k+91,4);memcpy(&now,b+k+91,4);
+            changed|=(1u<<j)|((previous|now)&0x3fffffu);
+        }
+    }
+    return changed;
+}
+static int intersects_mask(const TileMask mask,TileRect r){
     for(int y=r.bottom;y<r.top;y++)
-        for(int w=0;w<ROW_WORDS;w++)if(cache.mask[y][w]&r.bits[w])return 1;
+        for(int w=0;w<ROW_WORDS;w++)if(mask[y][w]&r.bits[w])return 1;
     return 0;
 }
 static void refresh_balls(void){
-    // Movement can affect another ball's lighting. Include all balls in
-    // both positions and queue the change for every outstanding image.
+    // Restore both footprints and both sets of light neighbours. Only
+    // these regions need to propagate to all outstanding swap images.
+    unsigned affected=0;
     if(memcmp(cache.objects,gpu_data+32,sizeof cache.objects)){
-        mark_balls();
+        affected=changed_balls();
+        mark_balls(affected);
         locate_balls();
-        mark_balls();
+        mark_balls(affected);
         for(int i=0;i<BACKBUFFERS;i++)if(cache.valid&(1u<<i))
             for(int y=0;y<cache.rows;y++)
                 for(int w=0;w<ROW_WORDS;w++)cache.shown[i][y][w]|=cache.mask[y][w];
-        return;
     }
     // Preserve untouched spheres. Transitive closure is necessary when
     // restoring part of a shadow exposes the neighbouring contact patch.
-    unsigned keep=cache.live,before;
+    unsigned keep=cache.live&~affected,before;
     do{
         before=keep;
         for(unsigned m=before;m;m&=m-1){
             unsigned j=__builtin_ctz(m);
-            if(touches(cache.ball[j])){
+            if(intersects_mask(cache.mask,cache.ball[j])){
                 include_tiles(cache.mask,cache.ball[j]);
                 keep^=1u<<j;
             }
@@ -171,7 +186,8 @@ static void restore_tiles(void){
 // A swap buffer may be several frames old. Restore its own previous footprint
 // plus today's. The three-sample margin in mark covers neighbour taps.
 // FLIP_DISCARD, resize, lens changes and reprojection invalidate reuse.
-// Display-space controls register their own regions after scene resolve.
+// Display-space controls include their regions just before scene resolve.
+static void interface_tiles(int reuse);
 static void resolve_tiles(int overlay){
     if(!keep_backbuffers || !cache.track || overlay){
         cache.valid=0;
@@ -180,6 +196,7 @@ static void resolve_tiles(int overlay){
     }
     if(cache.age==1)cache.valid=0;
     unsigned bit=1u<<back_id;
+    if(draw_hud)interface_tiles((cache.valid&bit)!=0);
     if(cache.valid&bit){
         unsigned n=tile_spans(cache.shown[back_id]);
         draw_dynamic(TILE_RESOLVE,cache.spans,n);

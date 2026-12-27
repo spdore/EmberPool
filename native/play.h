@@ -139,6 +139,11 @@ static void save_pose(void){
 static void play_ball_data(double dt) {
     Match *g=&play.game;
     const Table *t=&g->t;
+    Neighbours near_set={0};
+    // Any shaded surface point is at most one radius from its centre.
+    // Distances above sqrt(30) radii make zero contribution in the shader.
+    // The xz projection only enlarges that set. 6.5 leaves rounding margin.
+    near_set.limit2=(float)square(6.5*t->r);
     put4(gpu_data+20,t->w,t->l,t->r,t->baulk);
     put4(gpu_data+32,(float)g->count,(float)snooker(g),0,0);
     for(unsigned i=0;i<g->count;i++){
@@ -151,11 +156,21 @@ static void play_ball_data(double dt) {
         double u=(play.phase==ROLLING && !g->off[i])?1.-play.accum/DT:0.;
         double x=g->off[i]?g->drop[i].x:g->pos.x[i],z=g->off[i]?g->drop[i].z:g->pos.z[i];
         put4(p,x+(a[0]-x)*u,t->r-.067*d*d,z+(a[1]-z)*u,t->r*(1.-d*d*d));
+        near_set.x[i]=p[0];near_set.z[i]=p[2];
+        if(p[3]>=.001f)near_set.live|=1u<<i;
         memcpy(p+88,v->dye,sizeof v->dye);
         double q[4],d2=0.;
         for(int j=0;j<4;j++){q[j]=v->q[j]+u*(a[j+2]-v->q[j]);d2+=q[j]*q[j];}
         double inv=1./sqrt(d2);
         for(int j=0;j<4;j++)p[176+j]=(float)(q[j]*inv);
+    }
+    kernel.nearby(&near_set,g->count);
+    for(unsigned i=0;i<g->count;i++){
+        float *payload=gpu_data+40+88+3+4*i;
+        // 22 neighbours + 4 bits of ball number. Keep the float normal
+        // even when the mask is empty; the shader decodes its raw bits.
+        uint32_t bits=0x3c000000u|((uint32_t)*payload<<22)|(near_set.nearby[i]&~(1u<<i));
+        memcpy(payload,&bits,sizeof bits);
     }
 }
 static void choose_skill(int id){

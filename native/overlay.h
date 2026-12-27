@@ -157,22 +157,88 @@ static void label(double x,double y,double size,unsigned rgb,int align,const wch
 static void centre(double x,double y,double size,unsigned rgb,const wchar_t *s){
     label(x,y,size,rgb,CENTRE_TEXT,s);
 }
-static void submit_interface(void){
-    // Only the swap surface contains the interface. Clear its previous
-    // rectangles at its next resolve, leaving the HDR scene untouched.
-    if(cache.valid&(1u<<back_id)){
-        for(unsigned i=0;i<ui.count;i++){
-            SpriteQuad q=ui.batch[i];
-            double x=q.x,y=q.y,r=x+q.w,b=y+q.h,pad=1.;
-            if(q.uv<0){
-                r=fmax(x,q.w);b=fmax(y,q.h);x=fmin(x,q.w);y=fmin(y,q.h);
-                pad-=q.uv*.5;
-            }
-            Region rect={(x-pad)*samples,(screen_h-b-pad)*samples,
-                         (r+pad)*samples,(screen_h-y+pad)*samples};
-            include_tiles(cache.shown[back_id],footprint(rect));
+
+// Stable HUD regions can stay directly on each preserved swap image.
+// Group adjacent stamps, keeping the original blend order for any region
+// touched by the scene, previous controls, hover state or changed text.
+enum {HUD_GROUPS=48};
+typedef struct {unsigned start,count;TileRect cells;} HudGroup;
+typedef struct {HudGroup group[HUD_GROUPS];unsigned count;SpriteQuad items[2048];} HudPage;
+static HudPage saved_hud[BACKBUFFERS];
+static HudGroup layers[HUD_GROUPS];
+static unsigned layers_used,layer_start;
+static void boundary(void){
+    if(ui.count==layer_start)return;
+    if(layers_used>=HUD_GROUPS)fatal("Too many overlay layers");
+    layers[layers_used++]=(HudGroup){.start=layer_start,.count=ui.count-layer_start};
+    layer_start=ui.count;
+}
+static TileRect layer_area(HudGroup group){
+    Region rect=no_region();
+    for(unsigned i=0;i<group.count;i++){
+        SpriteQuad q=ui.batch[group.start+i];
+        double x=q.x,y=q.y,r=x+q.w,b=y+q.h,pad=1.;
+        if(q.uv<0.){
+            r=fmax(x,q.w);b=fmax(y,q.h);x=fmin(x,q.w);y=fmin(y,q.h);
+            pad-=q.uv*.5;
         }
+        rect.x0=fmin(rect.x0,(x-pad)*samples);rect.x1=fmax(rect.x1,(r+pad)*samples);
+        rect.y0=fmin(rect.y0,(screen_h-b-pad)*samples);rect.y1=fmax(rect.y1,(screen_h-y+pad)*samples);
     }
+    return footprint(rect);
+}
+static void interface_tiles(int reuse){
+    HudPage *page=saved_hud+back_id;
+    uint64_t redraw=0;
+    uint64_t (*dirty)[ROW_WORDS]=cache.shown[back_id];
+    if(reuse)for(int j=0;j<cache.rows;j++)for(int w=0;w<ROW_WORDS;w++)
+        dirty[j][w]|=cache.mask[j][w];
+    unsigned n=0;
+    for(unsigned i=0;i<layers_used;i++){
+        HudGroup *next=layers+i;
+        HudGroup old=page->group[i];
+        const SpriteQuad *src=ui.batch+next->start;
+        size_t bytes=next->count*sizeof *src;
+        if(reuse && i<page->count && old.start==next->start && old.count==next->count &&
+           !memcmp(page->items+old.start,src,bytes)){
+            next->cells=old.cells;
+            continue;
+        }
+        next->cells=layer_area(*next);
+        if(reuse){
+            if(i<page->count)include_tiles(dirty,old.cells);
+            include_tiles(dirty,next->cells);
+            redraw|=UINT64_C(1)<<i;
+        }
+        memcpy(page->items+next->start,src,bytes);
+        page->group[i]=*next;
+    }
+    if(reuse)for(unsigned i=layers_used;i<page->count;i++)include_tiles(dirty,page->group[i].cells);
+    page->count=layers_used;
+    if(!reuse)return;
+    // Restore any intersecting layer in full before drawing it, even if it
+    // only touched a single dirty pixel. Otherwise translucent edges darken.
+    uint64_t previous;
+    do{
+        previous=redraw;
+        for(unsigned i=0;i<layers_used;i++){
+            const uint64_t bit=UINT64_C(1)<<i;
+            if(redraw&bit)continue;
+            if(intersects_mask(dirty,layers[i].cells)){
+                include_tiles(dirty,layers[i].cells);
+                redraw|=bit;
+            }
+        }
+    }while(previous!=redraw);
+    while(redraw){
+        const HudGroup *group=layers+__builtin_ctzll(redraw);
+        memcpy(ui.batch+n,page->items+group->start,group->count*sizeof(SpriteQuad));
+        n+=group->count;
+        redraw&=redraw-1;
+    }
+    ui.count=n;
+}
+static void submit_interface(void){
     draw_dynamic(OVERLAY,ui.batch,ui.count);
 }
 #endif

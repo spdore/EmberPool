@@ -84,7 +84,7 @@ static void test_input(void){
     test_key('R');test_key('V');
     test_frame();test_frame();test_draw(.02,L"map");
     test_key(VK_TAB);test_frame();EXPECT(!ui.count && !ui.buttons);
-    test_key(VK_TAB);test_frame();EXPECT(ui.count && ui.buttons);
+    test_key(VK_TAB);test_frame();EXPECT(layers_used && ui.buttons);
     test_key('H');test_frame();EXPECT(play.low && !overhead());
     test_key('H');EXPECT(!play.low);
     test_key('L');EXPECT(!play.anchor);

@@ -44,6 +44,28 @@ static void compare(Kernel k){
         }
         assert(!!k.pairs(&p,n,dia*dia)==pairs_ref(&p,n,dia*dia));
     }
+    for(unsigned t=0;t<50000;t++){
+        unsigned n=t%23;
+        Neighbours a={0};
+        a.live=(1u<<n)-1u;
+        float cut=(t&1?.028575f:.02625f)*6.5f;
+        a.limit2=cut*cut;
+        for(unsigned i=0;i<24;i++){
+            a.x[i]=randf()*.4f;
+            a.z[i]=randf()*.3f;
+            if(randf()>.7f)a.live&=~(1u<<i);
+            a.nearby[i]=0xdeadcafeu;
+        }
+        if(n>=2){
+            a.x[0]=0.;a.x[n-1]=t%3?cut:nextafterf(cut,0.);
+            a.z[0]=a.z[n-1]=0.;
+        }
+        Neighbours b=a;
+        nearby_ref(&a,n);
+        k.nearby(&b,n);
+        assert(!memcmp(a.nearby,b.nearby,sizeof a.nearby));
+        assert(!memcmp(a.x,b.x,sizeof a.x)&&!memcmp(a.z,b.z,sizeof a.z));
+    }
     for(unsigned i=0;i<260;i++)for(int j=0;j<8;j++){
         float x=randf()*4,y=randf()*3,z=randf()*5;
         float a=fabsf(randf()),b=fabsf(randf()),c=fabsf(randf());
@@ -70,7 +92,9 @@ static void bench(Kernel k){
     init_positions(&p);
     for(int i=0;i<22;i++){p.x[i]=.1*(i%5);p.z[i]=.1*(i/5);}
     int n=500000,loops=12000;
-    double pmin=1e8,cmin=1e8;
+    Neighbours cells={.limit2=.034f,.live=0x3fffff};
+    for(int i=0;i<22;i++){cells.x[i]=(float)p.x[i];cells.z[i]=(float)p.z[i];}
+    double pmin=1e8,cmin=1e8,bmin=1e8;
     for(int j=0;j<5;j++){
         double a=seconds();
         int count=0;
@@ -82,10 +106,13 @@ static void bench(Kernel k){
             sink=visible[0];
         }
         double c=seconds();
+        for(int i=0;i<n/5;i++)k.nearby(&cells,22);
+        sink=cells.nearby[7];
+        bmin=fmin(bmin,(seconds()-c)*5e9/n);
         pmin=fmin(pmin,(b-a)*1e9/n);
         cmin=fmin(cmin,(c-b)*1e6/loops);
     }
-    printf("%-10s   pairs %8.2f ns / 22   frustum %8.3f us / 2080\n",k.name,pmin,cmin);
+    printf("%-10s   pairs %8.2f ns / 22   frustum %8.3f us / 2080   neighbours %8.2f ns / 22\n",k.name,pmin,cmin,bmin);
 }
 int main(void) {
     for(int level=0;level<=2;level++){
@@ -94,6 +121,6 @@ int main(void) {
         compare(k);
         bench(k);
     }
-    puts("100000 collision and 2500 visibility cases per kernel passed");
+    puts("100000 collision, 50000 neighbour and 2500 visibility cases per kernel passed");
     return 0;
 }

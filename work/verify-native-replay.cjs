@@ -1,0 +1,74 @@
+// Read back the entire RGB buffer once per frame for both paths. On a
+// mismatch, preserve the first suspect frame for an exact image comparison.
+const assert=require('node:assert/strict')
+const {execFileSync}=require('node:child_process')
+const fs=require('node:fs')
+const path=require('node:path')
+const env=process.env
+const [candidate='work/bin/Ember.exe',source=candidate]=process.argv.slice(2)
+const sizes=(env.BENCH_RES||'1197x723,2560x1440').split(',')
+const modes=(env.GAME_MODES||'eight,sn').split(',')
+const hud=env.BENCH_HUD!=='0',sse2=env.TEST_SSE2==='1'
+assert(sizes.every(s=>/^\d+x\d+$/.test(s)))
+assert(modes.every(s=>s==='eight'||s==='sn'))
+const result={source:path.basename(source),candidate:path.basename(candidate),hud,sse2,runs:[]}
+fs.mkdirSync('work/reports',{recursive:true})
+fs.mkdirSync('work/native',{recursive:true})
+let bad=0,total=0
+for(const size of sizes)for(const mode of modes){
+  const [w,h]=size.split('x').map(Number)
+  function capture(reference,frame){
+    const args=['--test','--replay','--size='+size]
+    if(reference)args.push('--all','--uncached','--full-resolve')
+    if(!reference&&sse2)args.push('--sse2')
+    if(hud)args.push('--hud')
+    if(mode==='sn')args.push('--sn')
+    if(frame!==undefined)args.push('--at='+frame)
+    execFileSync(path.resolve(reference?source:candidate),args,{windowsHide:true,timeout:180000})
+    if(frame!==undefined){
+      const file=reference?'replay-a.bmp':'replay-b.bmp'
+      fs.copyFileSync('work/native/replay.bmp','work/native/'+file)
+      return fs.readFileSync('work/native/'+file)
+    }
+    const log=fs.readFileSync('work/reports/native.log','utf8')
+    assert(log.includes('Output '+w+' x '+h+', internal '+2*w+' x '+2*h+' x1, HDR format 10 + D32F'))
+    assert.equal(log.includes('HUD atlas'),hud)
+    const [,count,hits]=log.match(/Replay passed: (\d+) frames, (\d+) reused/)
+    const hashes=[...log.matchAll(/^rgb (\d+) ([a-f0-9]{16}) ([a-f0-9]{16})$/gm)].map(([line,n],i)=>{
+      assert.equal(i,Number(n))
+      return line
+    })
+    assert.equal(hashes.length,Number(count))
+    assert.ok(hashes.length>=200 && new Set(hashes.map(x=>x.slice(-33))).size>100)
+    if(reference)assert.equal(Number(hits),0)
+    return {hashes,hits:Number(hits)}
+  }
+  const a=capture(true),b=capture(false)
+  assert.equal(a.hashes.length,b.hashes.length)
+  const errors=a.hashes.map((x,i)=>x===b.hashes[i]?-1:i).filter(x=>x!==-1)
+  const run={size,mode,frames:a.hashes.length,reused:b.hits,errors}
+  if(w*h*4<=18000000)assert(run.reused>100)
+  if(errors.length&&!bad){
+    const frame=errors[0],ref=capture(true,frame),output=capture(false,frame)
+    let changes=0,max=0,x0=w,x1=-1,y0=h,y1=-1
+    assert.equal(ref.length,output.length)
+    for(let j=54;j<ref.length;j+=4){
+      const d=Math.max(...[0,1,2].map(k=>Math.abs(ref[j+k]-output[j+k])))
+      if(d){
+        ++changes
+        max=Math.max(max,d)
+        const p=(j-54)/4,x=p%w,y=h-1-Math.floor(p/w)
+        x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y)
+      }
+    }
+    run.first={frame,changes,max,x0,x1,y0,y1}
+    console.log(run.first)
+  }
+  bad+=errors.length
+  total+=a.hashes.length
+  console.log(mode,size,run.frames,'frames,',run.reused,'reused,',errors.length,'mismatches',errors.slice(0,24).join(','))
+  result.runs.push(run)
+  fs.writeFileSync('work/reports/native-replay.json',JSON.stringify({...result,total,bad},null,2))
+}
+assert(total>0)
+assert.equal(bad,0,'Inspect work/native/replay-{a,b}.bmp')

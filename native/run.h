@@ -2,14 +2,16 @@
 // an actual swap chain, Present(0) and a fence drain at the end of the run.
 #include "input-test.h"
 #include "audio-test.h"
+#include "replay.h"
 static void render_game(double dt){
     play_ball_data(dt);
     camera(dt);
     frame_projection();
     pose_cue();
     draw_match();
+    if(draw_hud)compose_interface();
     resolve_screen(0);
-    if(draw_hud)draw_interface();
+    if(draw_hud)submit_interface();
 }
 enum Scenario {PRECISE,FOLLOW,FREE,LOW,MAP,ROLL,SKILL,STADIUM,HOME,CURVE,CHALKING,SETUP,N_TESTS};
 static const char *cases[]={"steady","aim","orbit","low","map","roll","skill","pull","menu","curve","chalk","place"};
@@ -162,6 +164,7 @@ static void run(LPWSTR args,double start){
     if(draw_hud)interface_init();
     predictions_init();
     if(headless && wcsstr(args,L"--input-test"))test_input();
+    else if(headless && wcsstr(args,L"--replay"))replay_input(args);
     else if(headless)tests(args,start);
     else play_local(args);
     drain();

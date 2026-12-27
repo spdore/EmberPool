@@ -270,3 +270,98 @@ NAME(ember_cull_sse2):
     jnz .Lbatch4
 .LdoneCull4:
     ret
+
+/* 24 X coordinates, 24 Z coordinates, 24 output masks. The last
+   non-playing lanes are always zeroed by live. For a pool rack the
+   third AVX vector and the last two SSE vectors are unnecessary. */
+.macro nearby_abi
+#ifndef _WIN32
+    mov rcx,rdi
+    mov edx,esi
+#endif
+    xor r10d,r10d
+    mov r11d,[rcx+292]
+    test edx,edx
+.endm
+
+.macro zone8 offset,dst
+    vsubps ymm3,ymm0,[rcx+\offset]
+    vsubps ymm4,ymm1,[rcx+96+\offset]
+    vmulps ymm3,ymm3,ymm3
+    vmulps ymm4,ymm4,ymm4
+    vaddps ymm3,ymm3,ymm4
+    vcmpps ymm3,ymm3,ymm2,17
+    vmovmskps \dst,ymm3
+.endm
+.p2align 5
+.globl NAME(ember_nearby_avx2)
+NAME(ember_nearby_avx2):
+    nearby_abi
+    jz .Lnear8end
+    vbroadcastss ymm2,DWORD PTR [rcx+288]
+.p2align 4
+.Lnear8:
+    vbroadcastss ymm0,DWORD PTR [rcx+r10*4]
+    vbroadcastss ymm1,DWORD PTR [rcx+r10*4+96]
+    zone8 0,eax
+    zone8 32,r8d
+    shl r8d,8
+    or eax,r8d
+    cmp edx,16
+    jbe .Lnear8store
+    zone8 64,r9d
+    shl r9d,16
+    or eax,r9d
+.Lnear8store:
+    and eax,r11d
+    mov [rcx+r10*4+192],eax
+    inc r10d
+    cmp r10d,edx
+    jb .Lnear8
+    vzeroupper
+.Lnear8end:
+    ret
+
+.macro zone4 offset,shift
+    movaps xmm3,[rcx+\offset]
+    movaps xmm4,[rcx+96+\offset]
+    subps xmm3,xmm0
+    subps xmm4,xmm1
+    mulps xmm3,xmm3
+    mulps xmm4,xmm4
+    addps xmm3,xmm4
+    cmpltps xmm3,xmm2
+    movmskps r8d,xmm3
+    shl r8d,\shift
+    or eax,r8d
+.endm
+.p2align 5
+.globl NAME(ember_nearby_sse2)
+NAME(ember_nearby_sse2):
+    nearby_abi
+    jz .Lnear4end
+    movss xmm2,[rcx+288]
+    shufps xmm2,xmm2,0
+.p2align 4
+.Lnear4:
+    movss xmm0,[rcx+r10*4]
+    movss xmm1,[rcx+r10*4+96]
+    shufps xmm0,xmm0,0
+    shufps xmm1,xmm1,0
+    xor eax,eax
+    zone4 0,0
+    zone4 16,4
+    zone4 32,8
+    zone4 48,12
+    cmp edx,16
+    jbe .Lnear4store
+    zone4 64,16
+    zone4 80,20
+.Lnear4store:
+    and eax,r11d
+    mov [rcx+r10*4+192],eax
+    inc r10d
+    cmp r10d,edx
+    jb .Lnear4
+.Lnear4end:
+    ret

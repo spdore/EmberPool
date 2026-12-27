@@ -109,7 +109,22 @@ static void finish_screen(void){
     change(back[back_id],COLOR_WRITES,D3D12_RESOURCE_STATE_PRESENT);
     submit();present();
 }
-static void capture_screen(const wchar_t *name){
+// Two independent checksums of the actual RGB samples. Ignore row padding
+// and swap-chain alpha, exactly as in the still-image comparison. Used only
+// by the replay verifier, never inside a timed run.
+static void inspect_rgb(unsigned frame,const uint8_t *data,unsigned pitch){
+    uint64_t a=0,b=1;
+    for(int y=0;y<screen_h;y++){
+        const uint32_t *row=(const uint32_t *)(data+pitch*y);
+        for(int x=0;x<screen_w;x++){
+            uint32_t pixel=row[x]&0xffffffu;
+            a=(a^pixel)*UINT64_C(1099511628211);
+            b=(b+pixel)*UINT64_C(6364136223846793005);
+        }
+    }
+    log_line("rgb %u %016llx %016llx",frame,(unsigned long long)a,(unsigned long long)b);
+}
+static void read_screen(const wchar_t *name,unsigned frame){
     unsigned pitch=ALIGN_SIZE(screen_w*4,256);
     Resource *st=bytes((size_t)pitch*screen_h,D3D12_HEAP_TYPE_READBACK,COPY_IN);
     change(back[back_id],COLOR_WRITES,COPY_OUT);
@@ -121,8 +136,10 @@ static void capture_screen(const wchar_t *name){
     wait_ticket(submit());
     uint8_t *row=NULL;
     VERIFY(INV(st,Map,0,NULL,(void**)&row));
-    uint8_t *bmp=allocate((size_t)screen_w*screen_h*4);
-    for(int y=0;y<screen_h;y++){
+    uint8_t *bmp=NULL;
+    if(name)bmp=allocate((size_t)screen_w*screen_h*4);
+    else inspect_rgb(frame,row,pitch);
+    if(bmp)for(int y=0;y<screen_h;y++){
         uint8_t *p=row+y*pitch,*q=bmp+(screen_h-1-y)*screen_w*4;
         for(int x=0;x<screen_w;x++,p+=4,q+=4){
             q[0]=p[2];q[1]=p[1];q[2]=p[0];q[3]=255;
@@ -131,7 +148,8 @@ static void capture_screen(const wchar_t *name){
     D3D12_RANGE none={0,0};
     INV(st,Unmap,0,&none);
     RELEASE(st);
-    save_pixels(name,bmp,screen_w,screen_h);
+    if(bmp)save_pixels(name,bmp,screen_w,screen_h);
     free(bmp);
     present();
 }
+static void capture_screen(const wchar_t *name){read_screen(name,0);}

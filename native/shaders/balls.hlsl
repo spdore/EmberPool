@@ -45,7 +45,8 @@ Hit ballLighting(Sphere input) {
     float2 uv=float2(atan2(p.x,p.z),lat)*.318309886+.5;
     float3 wear=resin.Sample(aniso,uv).rgb;
     float3 color=dyes[idx].rgb;
-    float number=dyes[idx].w;
+    uint meta=asuint(dyes[idx].w);
+    float number=float((meta>>22)&15u);
     if(number>.5){
         float w=max(.00001,.5*fwidth(p.y));
         if(number>8.5)color=lerp(color,float3(1.,.913,.731),smoothstep(.60876-w,.60876+w,abs(p.y)));
@@ -68,7 +69,10 @@ Hit ballLighting(Sphere input) {
     sheen=lerp(sheen,theme.rgb*.68,1.-smoothstep(-.15,.01,reflection.y));
     float ao=0.;
     float3 bleed=0.;
-    [loop]for(int i=0;i<int(state.x);i++){
+    // Walk candidates in the original summation order. Only the broad
+    // phase runs on the CPU; the fragment still applies the exact test.
+    [loop]for(uint bits=meta&0x3fffffu;bits;bits&=bits-1u){
+        uint i=firstbitlow(bits);
         float3 other=(balls[i].xyz-pos)/bed.z;
         float dist=dot(other,other);
         if(dist>30.||balls[i].w<.001)continue;

@@ -27,9 +27,11 @@ static void border(Box b,int active,int over){
     paint(b,active||over?LIGHT:BRASS,active||over?.98:.62,8,active?1.6:1.);
 }
 static int chip(Box b,int id,const wchar_t *s,int active){
+    boundary();
     int over=hot(b,id);
     border(b,active,over);
     centre(b.x+b.w*.5,b.y+b.h*.5,15.,active||over?LIGHT:IVORY,s);
+    boundary();
     return over;
 }
 static void divider(double x,double y,double w){
@@ -80,6 +82,7 @@ static void scoreboard(void){
     centre(c,y,16,LIGHT,goal);
 }
 static void skills_bar(double x,double y){
+    boundary();
     Match *g=&play.game;
     int hover=0;
     for(int j=0;j<5;j++)
@@ -121,6 +124,7 @@ static void stroke_controls(void){
     double x=85.5+s->side*44.5,y=spin_box.y+63.5-s->high*44.5;
     dot_ui(x,y,7.,DEEP,.66);dot_ui(x,y,5.9,0xff5645,1.);dot_ui(x-1.6,y-1.9,1.8,IVORY,.85);
     if(hover)notice_bar(L"WASD  调整击球点",115.);
+    boundary();
     angle_box=box(151,h-130,169,98);
     int angle_hot=hot(angle_box,ELEVATION);
     icon(ANGLE_FACE,angle_box);
@@ -134,6 +138,7 @@ static void stroke_controls(void){
     swprintf(caption,COUNT(caption),L"C  巧粉 %d%%  ×%d",(int)round(play.game.chalk*100),play.game.uses[0]);
     if(chip(box(142,28,151,39),CHALK_UP,caption,0))
         notice_bar(L"擦巧粉延长辅助线",115.);
+    boundary();
     Box ruler=box(c-188,h-75.,376,49.);
     border(ruler,0,hot(ruler,DIAL));
     double step=8.,shift=remainder(s->a*180./PI*4.,10.);
@@ -148,6 +153,7 @@ static void stroke_controls(void){
     chip(box(c-279,h-70.,81,39),FINE,L"F 微调",play.fine);
     chip(box(c+198,h-70.,81,39),PATHS,L"G 预测",play.paths);
     if(arcade(&play.game))skills_bar(c-189.,h-130.);
+    boundary();
     Box gauge=box(w-380.,h-89.,252,41.);
     icon(GAUGE,gauge);
     force_box=box(gauge.x+gauge.w*.205,gauge.y,gauge.w*.683,gauge.h);
@@ -160,9 +166,11 @@ static void stroke_controls(void){
     icon(STRIKE_ICON,fire);
 }
 static void notice_bar(const wchar_t *s,double y){
+    boundary();
     double width=text_width(s,16.)+45.;
     paint(box((ui.w-width)*.5,y-19.,width,38.),DEEP,.9,12,0);
     centre(ui.w*.5,y,16.,IVORY,s);
+    boundary();
 }
 static void play_screen(void){
     scoreboard();
@@ -256,19 +264,21 @@ static void end_screen(void){
     chip(box(c-187,y+39,180,46),AGAIN,L"再来一局",1);
     chip(box(c+7,y+39,180,46),HOME_SCREEN,L"主菜单",0);
 }
-static void draw_interface(void){
+static void compose_interface(void){
     ui.count=ui.buttons=0;
+    layers_used=layer_start=0;
     layout();
     if(play.phase==MENU)title_screen();
     else if(play.phase==FINISHED)end_screen();
     else if(!panel && !clean_view)play_screen();
     if(panel)settings_screen();
     if(show_fps){
+        boundary();
         wchar_t msg[56];
         swprintf(msg,COUNT(msg),L"%.0f FPS    %d × %d",fps,screen_w,screen_h);
         Box b=box(22.,78.,text_width(msg,15)+22,31.);
         paint(b,DEEP,.9,6,0);centre(b.x+b.w*.5,93.5,15,SKY,msg);
     }
-    submit_interface();
+    boundary();
 }
 #endif

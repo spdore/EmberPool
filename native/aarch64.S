@@ -86,3 +86,50 @@ ember_cull_neon:
     subs w3, w3, #1
     b.ne 1b
 5:  ret
+
+/* 4-wide conservative neighbour masks for the light and tile kernels. */
+.p2align 4
+#ifdef __APPLE__
+.globl _ember_nearby_neon
+_ember_nearby_neon:
+#else
+.globl ember_nearby_neon
+ember_nearby_neon:
+#endif
+    cbz w1, 4f
+    ldr s2, [x0,#288]
+    dup v2.4s, v2.s[0]
+    ldr w6, [x0,#292]
+    mov w7, #0x0201
+    movk w7, #0x0804, lsl #16
+    fmov s16, w7
+    uxtl v16.8h, v16.8b
+    uxtl v16.4s, v16.4h
+    mov x2, x0
+1:  add x3, x2, #96
+    ld1r {v0.4s}, [x2]
+    ld1r {v1.4s}, [x3]
+    add x3, x0, #80
+    mov w5, wzr
+    mov w7, #6
+2:  ldr q3, [x3]
+    ldr q4, [x3,#96]
+    sub x3, x3, #16
+    fsub v3.4s, v3.4s, v0.4s
+    fsub v4.4s, v4.4s, v1.4s
+    fmul v3.4s, v3.4s, v3.4s
+    fmul v4.4s, v4.4s, v4.4s
+    fadd v3.4s, v3.4s, v4.4s
+    fcmgt v3.4s, v2.4s, v3.4s
+    and v3.16b, v3.16b, v16.16b
+    addv s3, v3.4s
+    fmov w8, s3
+    orr w5, w8, w5, lsl #4
+    subs w7, w7, #1
+    b.ne 2b
+    and w5, w5, w6
+    str w5, [x2,#192]
+    add x2, x2, #4
+    subs w1, w1, #1
+    b.ne 1b
+4:  ret
