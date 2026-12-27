@@ -67,11 +67,26 @@ try {
   await click('#eight')
   await stage('aim')
   await view('eight')
+  // Sample the composited window, including the canvas, outside the HUD.
+  // WebGL readPixels can still succeed while a swap image appears black.
+  async function feltVisible() {
+    const rgba = await app.evaluate(async ({BrowserWindow}) => {
+      const win = BrowserWindow.getAllWindows()[0]
+      const [width,height] = win.getContentSize()
+      const img = await win.webContents.capturePage({
+        x:Math.round(width * .37), y:Math.round(height * .59), width:4, height:4,
+      })
+      return [...img.toBitmap().slice(0,4)]
+    })
+    assert.ok(rgba[1]>15 && rgba[1]>rgba[2], 'Expected visible felt in the composed frame: '+rgba)
+  }
+  await feltVisible()
   assert.equal(await w.locator('#fps').isVisible(), false)
   await key('P')
   await w.waitForFunction(() => Number(document.querySelector('#fps').textContent) > 0)
   assert.equal(await w.locator('#fps').isVisible(), true)
   await view('counter')
+  await feltVisible()
   await w.evaluate(() => {
     const gl = document.querySelector('canvas').getContext('webgl2')
     const flush = gl.flush
@@ -98,6 +113,8 @@ try {
   console.log('P, pause and render resume OK')
   await key('F3')
   assert.equal(await w.locator('#fps').isVisible(), false)
+  await wait(220)
+  await feltVisible()
   const previousPreference = await w.evaluate(() => localStorage.getItem('trace'))
   await key('p')
   assert.equal(await w.locator('#fps').isVisible(), true)

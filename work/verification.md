@@ -40,6 +40,8 @@ node work/benchmark-strokes.cjs
 
 ## 网页
 
+构建后运行 `node online/meter-test.mjs` 检查真实页面的帧率。设置 `METER_SIZE=2560x1440` 可指定物理像素尺寸。测试独立统计已完成的 WebGL 同步对象、绘制调用和刷新回调，核实没有空提交、队列不超过两帧，并检查暂停、恢复、尺寸变化和关闭计数器。GPU FPS 可能高于或低于刷新回调频率。测试窗口和实际游戏窗口的性能会随设备负载变化。
+
 安装根目录和 online 的依赖后，在根目录依次运行 `npm test`、`node online/build.mjs`、`node online/transport-test.mjs`、`node online/match-test.mjs` 和 `node online/test.mjs`。最后一项需要 Chrome。构建和测试本地服务时使用回环地址。
 
 以下几种 Electron 测试每次只设置一个环境变量，并确认对应的报告已刷新。

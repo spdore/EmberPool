@@ -7,6 +7,7 @@ Run the following checks from the project root.
 - `npm test` checks physics, aiming, rules and AI matches.
 - `node online/test.mjs` opens two Chrome pages against a temporary local server. An optional URL uses an existing deployment. Leave TEST_LOCAL_ASSETS unset for a full network test.
 - `node online/match-test.mjs` runs two full WebSocket matches with accelerated timers on an isolated local server. It checks matching snapshots, votes, switching games and replay.
+- `node online/meter-test.mjs` counts completed GPU fences independently of the readout and exercises both aiming and live shots. Set `METER_SIZE` to an output size such as `2560x1440`.
 
 The room owner chooses the rules and shares the six-digit code. The server accepts shots only from the current seat and computes the result. Browsers animate the accepted shot locally and apply the server snapshot after it stops. The server does not receive local camera controls or trajectory previews. Local display settings are not access controls.
 

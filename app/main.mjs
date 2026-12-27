@@ -5,7 +5,7 @@ import { lobby } from './rooms.mjs'
 import { Game, dt, clamp, angle } from './game.mjs'
 import { dragAngle, tapAngle, holdAngle, zoomMap, panMap, resetLens, wheelScale, lowLens, shotLens, zoomLimits } from './aim.mjs'
 import { planShot, options, trace } from './ai.mjs'
-import { render, init, world, rebuild, pickAim, submitted, viewport, canRender } from './scene.mjs'
+import { render, init, world, rebuild, pickAim, submitted, viewport, canRender, frameMeter } from './scene.mjs'
 const $ = (sel) => document.querySelector(sel),
   all = (sel) => [...document.querySelectorAll(sel)]
 const { PI, sin, cos, abs, min, max, hypot } = Math
@@ -44,6 +44,8 @@ function countFrame() {
 }
 document.addEventListener('visibilitychange', () => {
   meterStart = 0
+  if(document.hidden)frameMeter()?.stop()
+  clock = performance.now()
 })
 let music,
   shotClock = 0
@@ -841,6 +843,8 @@ window.onkeydown = (e) => {
     if (!e.repeat) {
       meter.hidden = !meter.hidden
       meter.textContent = '–'
+      delete meter.dataset.rate
+      if(meter.hidden)frameMeter()?.stop()
       meterStart = 0
       fives = 0
     }
@@ -1001,19 +1005,42 @@ panel.addEventListener('close', () => {
   clock = performance.now()
   requestAnimationFrame(frame)
 })
-function frame(now) {
+function advance() {
+  const now = performance.now()
+  const d = clamp((now - clock) / 1000, 0, 0.12)
+  clock = now
+  update(d)
+  return d
+}
+const metering = () => !meter.hidden && !document.hidden && !panel.open
+function drawUncapped() {
+  const d = advance()
+  return render(g,s,d)
+}
+function displayRate(fps,raf) {
+  meter.textContent = String(fps)
+  meter.dataset.rate = ' GPU FPS · rAF ' + raf
+}
+function frame() {
+  const probe = frameMeter()
   if (panel.open) {
+    probe?.stop()
     meterStart = 0
     suspended = true
     return
   }
-  const d = clamp((now - clock) / 1000, 0.00001, 0.12)
-  clock = now
-  update(d)
-  if (canRender() && render(g,s,d)) {
-    submitted()
-    if (!meter.hidden) countFrame()
+  if (metering() && probe?.tick(drawUncapped,metering,displayRate)) {
+    requestAnimationFrame(frame)
+    return
   }
+  probe?.stop()
+  if (canRender() && drawUncapped()) {
+    submitted()
+    if (metering() && probe?.finishDirect()) {
+      meter.dataset.rate=' FPS · 同步'
+      countFrame()
+    }
+  } else if (!probe) advance()
   requestAnimationFrame(frame)
 }
 init()

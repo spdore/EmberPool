@@ -165,6 +165,9 @@ svg {
   letter-spacing: 1px;
   color: var(--gold);
 }
+#fps[data-rate]::after {
+  content: attr(data-rate);
+}
 [data-stage='menu'] #fps {
   left: 113px;
   top: 61px;

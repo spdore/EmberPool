@@ -212,7 +212,7 @@ export function background(gl,restore,colorPass) {
     for(let i=start;i<end;i++)if(a[i]!==b[i])return false
     return true
   }
-  function begin(view,table,output,cue,paths,moving,stationary) {
+  function begin(view,table,output,cue,paths,moving,stationary,redraw=false) {
     const same=prior===table && stats.enabled && equal(view,pose,0,24)
     prior=table
     age=cacheable && same?min(2,age+1):0
@@ -222,7 +222,7 @@ export function background(gl,restore,colorPass) {
     const main=paths?.main.values,top=paths?.top.values
     // At 4K a stationary image needs no extra storage. When it changes,
     // keep only the underlying samples touched by dynamic geometry.
-    repeated=(cacheable?age===2:same) && !moving && !animated && hadCue===!!cue &&
+    repeated=!redraw && (cacheable?age===2:same) && !moving && !animated && hadCue===!!cue &&
       main===lastMain && top===lastTop && equal(view,pose,24) && (!cue || equal(cue,model))
     if(repeated){
       if(pages?.valid)age=2
@@ -312,9 +312,9 @@ export function background(gl,restore,colorPass) {
     gl.bindFramebuffer(gl.FRAMEBUFFER,output)
     stats.captures++
   }
-  function present(full,partial,w,h){
+  function present(full,partial,w,h,destination=null){
     const output=age?resolved:null
-    gl.bindFramebuffer(gl.FRAMEBUFFER,output)
+    gl.bindFramebuffer(gl.FRAMEBUFFER,output||destination)
     if(output && age===2){
       // Resolve both the old and the new footprints, including the
       // three-sample border in mark() for the neighbouring HDR taps.
@@ -325,10 +325,11 @@ export function background(gl,restore,colorPass) {
       gl.drawArrays(gl.TRIANGLES,0,3)
     }
     if(output){
-      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,null)
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,destination)
       gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST)
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER,null)
     }
+    if(destination)gl.bindFramebuffer(gl.FRAMEBUFFER,null)
   }
   return {begin,resize,saveBare,save,present,stats,get repeated(){return repeated},get bodies(){return bodies},
     invalidateDepth(){depthDirty=true},

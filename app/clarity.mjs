@@ -1,5 +1,6 @@
 import { fullScreen, program, link } from './engine/gpu.mjs'
 import { background, tileVertex, restoreTile, restoreColor } from './engine/retained.mjs'
+import { renderMeter } from './engine/meter.mjs'
 
 export function frameSize(width,height,ratio,limit){
   const w=Math.max(1,Math.round(width*ratio)), h=Math.max(1,Math.round(height*ratio))
@@ -58,6 +59,7 @@ export function createFrame(gl,viewport,queued) {
   const restore=link(gl,queued.restore,{cleanColor:14,cleanDepth:15})
   const colorPass=link(gl,queued.color,{cleanColor:14})
   const base=background(gl,restore,colorPass)
+  const meter=renderMeter(gl)
   let target, depth, depthFormat, scale, ratio, hdr, width, height, w, h
   const fences=[null,null]
   let slot=0
@@ -98,6 +100,7 @@ export function createFrame(gl,viewport,queued) {
     viewport.height=box.height||innerHeight
     const size=frameSize(viewport.width,viewport.height,ratio,limit)
     if(w===size.w && h===size.h)return
+    meter.stop()
     w=canvas.width=size.w
     h=canvas.height=size.h
     if(!allocate(size.samples,floating) && !(floating && allocate(size.samples,false)) && !allocate(1,false))
@@ -117,7 +120,7 @@ export function createFrame(gl,viewport,queued) {
     gl.enable(gl.DEPTH_TEST)
     gl.depthMask(true)
     gl.disable(gl.BLEND)
-    if(base.begin(view,table,fbo,cue,paths,animated,stationary))return true
+    if(base.begin(view,table,fbo,cue,paths,animated,stationary,!!meter.output))return true
     gl.clearColor(.008,.004,.003,1)
     gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)
     return false
@@ -130,36 +133,30 @@ export function createFrame(gl,viewport,queued) {
     gl.viewport(0,0,w,h)
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D,target)
-    base.present(pass,partial,w,h)
+    base.present(pass,partial,w,h,meter.output)
   }
-  // The uncapped desktop can queue hundreds of ms without backpressure.
-  // Web browsers already pace presentation. Limit desktop to two in flight.
-  const marker=new Uint8Array(4)
+  // Avoid reading back the swap image after presenting a retained frame.
+  // That read can leave Electron's compositor with an empty surface.
+  // Keep at most two unretired submissions and never block the UI thread.
   function ready(){
     if(gl.isContextLost())return false
     if(!window.desktop)return true
-    const buf=fences[slot]
-    if(buf) {
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER,buf)
-      gl.getBufferSubData(gl.PIXEL_PACK_BUFFER,0,marker)
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null)
+    const sync=fences[slot]
+    if(sync) {
+      if(gl.clientWaitSync(sync,0,0)===gl.TIMEOUT_EXPIRED)return false
+      gl.deleteSync(sync)
+      fences[slot]=null
     }
     return true
   }
   function submit(){
     if(gl.isContextLost())return
     if(!window.desktop)return gl.flush()
-    if(!fences[slot]){
-      fences[slot]=gl.createBuffer()
-      gl.bindBuffer(gl.PIXEL_PACK_BUFFER,fences[slot])
-      gl.bufferData(gl.PIXEL_PACK_BUFFER,4,gl.STREAM_READ)
-    }else gl.bindBuffer(gl.PIXEL_PACK_BUFFER,fences[slot])
-    gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,0)
-    gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null)
+    fences[slot]=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0)
     gl.flush()
     slot=1-slot
   }
-  return {draw,finish,ready,submit,resize,viewport,base,
+  return {draw,finish,ready,submit,resize,viewport,base,meter,
     saveBare:()=>base.saveBare(fbo),
     save:()=>base.save(fbo),
     get scale(){return scale},get hdr(){return hdr},

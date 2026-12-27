@@ -179,6 +179,7 @@ export async function init() {
   canvas.addEventListener('webglcontextlost',e=>{
     e.preventDefault()
     ready=false
+    frame?.meter.stop()
     // Stop pending forecasts before a new context owns the canvas.
     // Old WebGL handles cannot be deleted after restoration.
     paths?.dispose()
@@ -306,6 +307,7 @@ export function render(g,s,delta){
   return true
 }
 export const canRender=()=>ready && frame.ready()
+export const frameMeter=()=>ready ? frame.meter : null
 export function submitted(){frame.submit()}
 export const world=(x,y,height=0)=>active?onTable(active,viewport,x,y,height):null
 export const pickAim=(g,x,y)=>active?pick(active,viewport,g,x,y):null
