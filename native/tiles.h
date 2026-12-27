@@ -9,6 +9,9 @@
 _Static_assert(TILE==PAGE_EDGE,"Page and damage tiles must match");
 typedef struct {double x0,y0,x1,y1;} Region;
 typedef struct {uint64_t bits[ROW_WORDS]; int bottom,top;} TileRect;
+typedef struct {V3 centre;double r;} ProjectedBall;
+static Region sphere_extent(ProjectedBall ball);
+enum { CONTACT_BANDS=12 };
 typedef struct {
     D3D12_BOX box;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT at;
@@ -22,6 +25,8 @@ static struct {
     int paged,request_pages;
     unsigned valid,live;
     TileRect ball[22];
+    TileRect parts[22][CONTACT_BANDS+1];
+    uint8_t part_count[22];
     UnderBall under[22*16];
     unsigned saved,restored;
     Resource *spill;
@@ -68,6 +73,7 @@ static void free_cache(void){
 static int reserve_pages(uint64_t samples_needed){
     if(temporal || coverage!=1)return 0;
     int edge=(int)ceil(sqrt((double)samples_needed)*.5/TILE);
+    if(edge<20)edge+=2; // Edge tiles occupy more of a small window.
     if(edge>PAGE_MAX)edge=PAGE_MAX;
     for(;edge>=8;edge=(3*edge)/4){
         int side=edge*TILE;
@@ -160,6 +166,46 @@ static void mark(Region b){
 static void mark_all(void){
     mark((Region){0,0,gpu_w,gpu_h});
 }
+// A nearby ball can occupy a small part of the bounding box of the
+// combined ball and contact. Work in vertical slices of the horizontal
+// contact disc. In camera coordinates x is independent of slice depth;
+// the vertical slope is monotone between its two endpoints. The contact
+// shader's last nonzero point is at sqrt(10.8) radii, inside 3.3.
+static void split_contact(unsigned j,const float *p,Region box){
+    cache.part_count[j]=0;
+    if(!cache.ball[j].top || p[3]<gpu_data[22]*.99998 ||
+       (box.x1-box.x0)*(box.y1-box.y0)<64.*TILE*TILE || fabs(lens.right.y)>1.e-8)return;
+    double r=3.3*gpu_data[22]+.00001;
+    V3 a=sub3(v3(p[0],p[1],p[2]),lens.eye);
+    V3 b=sub3(v3(p[0],.00015,p[2]),lens.eye);
+    V3 c={dot3(lens.right,a),dot3(lens.up,a),dot3(lens.forward,a)};
+    double x=dot3(lens.right,b),y=dot3(lens.up,b),z=lens.ortho?1.:dot3(lens.forward,b);
+    double sn=-lens.forward.y,cs=lens.ortho?0.:lens.up.y;
+    if(z-r<.024 || cs<0.)return;
+    TileRect *parts=cache.parts[j];
+    parts[0]=footprint(sphere_extent((ProjectedBall){c,p[3]}));
+    unsigned count=1;
+    for(int i=0;i<CONTACT_BANDS;i++){
+        double u=r*(2.*i/CONTACT_BANDS-1.),v=r*(2.*(i+1)/CONTACT_BANDS-1.);
+        double d=clampd(0.,u,v),w=sqrt(fmax(0.,r*r-d*d));
+        double near_d=1./(z+u*cs),far_d=1./(z+v*cs);
+        double lo=.5*gpu_w*(1.+lens.sx*(x-w)*(x<w?near_d:far_d));
+        double hi=.5*gpu_w*(1.+lens.sx*(x+w)*(x> -w?near_d:far_d));
+        double bot=.5*gpu_h*(1.+lens.shift+lens.sy*(y+u*sn)*near_d);
+        double top=.5*gpu_h*(1.+lens.shift+lens.sy*(y+v*sn)*far_d);
+        TileRect part=footprint((Region){lo,fmin(bot,top),hi,fmax(bot,top)});
+        if(!part.top)continue;
+        if(!memcmp(part.bits,parts[count-1].bits,sizeof part.bits) && part.bottom<=parts[count-1].top
+            && part.bottom>=parts[count-1].bottom){
+            if(part.top>parts[count-1].top)parts[count-1].top=part.top;
+        }else parts[count++]=part;
+    }
+    cache.part_count[j]=(uint8_t)count;
+}
+static void include_ball(TileMask tiles,unsigned j){
+    if(!cache.part_count[j])include_tiles(tiles,cache.ball[j]);
+    else for(int i=0;i<cache.part_count[j];i++)include_tiles(tiles,cache.parts[j][i]);
+}
 static void locate_balls(void){
     cache.live=0;
     memcpy(cache.objects,gpu_data+32,sizeof cache.objects);
@@ -170,11 +216,12 @@ static void locate_balls(void){
         include_point(&rect,b[0],b[1],b[2],b[3]);
         if(b[3]>=gpu_data[22]*.99998)include_flat(&rect,b[0],.00015,b[2],3.3*gpu_data[22]);
         cache.ball[j]=footprint(rect);
+        split_contact(j,b,rect);
         if(cache.ball[j].top)cache.live|=1u<<j;
     }
 }
 static void mark_balls(unsigned affected){
-    for(unsigned m=cache.live&affected;m;m&=m-1)include_tiles(cache.mask,cache.ball[__builtin_ctz(m)]);
+    for(unsigned m=cache.live&affected;m;m&=m-1)include_ball(cache.mask,__builtin_ctz(m));
 }
 static unsigned changed_balls(void){
     const float *a=cache.objects,*b=gpu_data+32;
@@ -193,6 +240,12 @@ static unsigned changed_balls(void){
 static int intersects_mask(const TileMask mask,TileRect r){
     for(int y=r.bottom;y<r.top;y++)
         for(int w=0;w<ROW_WORDS;w++)if(mask[y][w]&r.bits[w])return 1;
+    return 0;
+}
+static int touches_ball(unsigned j){
+    if(!intersects_mask(cache.mask,cache.ball[j]))return 0;
+    if(!cache.part_count[j])return 1;
+    for(int i=0;i<cache.part_count[j];i++)if(intersects_mask(cache.mask,cache.parts[j][i]))return 1;
     return 0;
 }
 static void refresh_balls(void){
@@ -215,8 +268,8 @@ static void refresh_balls(void){
         before=keep;
         for(unsigned m=before;m;m&=m-1){
             unsigned j=__builtin_ctz(m);
-            if(intersects_mask(cache.mask,cache.ball[j])){
-                include_tiles(cache.mask,cache.ball[j]);
+            if(touches_ball(j)){
+                include_ball(cache.mask,j);
                 keep^=1u<<j;
             }
         }
@@ -227,7 +280,6 @@ static void refresh_balls(void){
 // tail of the geometry buffer. Only a close-up that exhausts the tail
 // can request extra storage, subject to the same local-memory budget.
 // Depth is always copied as a whole surface, before rasterizing the balls.
-typedef struct {V3 centre;double r;} ProjectedBall;
 static Region sphere_extent(ProjectedBall ball){
     const V3 c=ball.centre;
     const double r=ball.r;
@@ -479,7 +531,7 @@ static void paged_room(void){
     // location could not have been covered by the preceding frame.
     memcpy(cache.required,cache.foreground,bytes);
     for(unsigned m=cache.live;m;m&=m-1)
-        include_tiles(cache.required,cache.ball[__builtin_ctz(m)]);
+        include_ball(cache.required,__builtin_ctz(m));
     int copies=page_batch(&cache.pages,cache.required,cache.spans,gpu_w,gpu_h,1);
     if(copies<0){
         // This frame is valid, but the next one must rebuild the room.

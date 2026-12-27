@@ -59,17 +59,39 @@ static Region visible_cloth(double x0,double x1,double z0,double z1){
     }
     return b;
 }
+// ps_shaft blends black into finite binary16 RGB. For e >= 9.25 its
+// alpha is <= .42*exp(-9.25), less than 0.083 of the gap to the previous
+// representable value even at a binade boundary. No RGB component can
+// change. Bound the radius over the whole interval, including its maximum.
+static double shadow_radius(double low,double high){
+    const double k=9.25;
+    if(8.*low>=k)return 0.;
+    double y=clampd(k/12.-.008/(3.*.26),low,high);
+    return (.008+.26*y)*sqrt(fmax(0.,k-8.*y))+.00012;
+}
 static D3D12_RECT shadow_bounds(void){
     if(gpu_data[25]>=4.f)return (D3D12_RECT){0};
-    // The shaft casts a Gaussian footprint on the cloth, cut at <1/2^24.
     Region b=no_region();
     const Table *t=&play.game.t;
-    V3 p=three(gpu_data+24),step=mul3(sub3(three(gpu_data+28),p),.125);
-    for(int i=0;i<8;i++,p=add3(p,step)){
+    V3 p=three(gpu_data+24),axis=sub3(three(gpu_data+28),p);
+    // Split perspective close-ups more finely because the apparent
+    // width changes rapidly as the shaft crosses the lower frame edge.
+    int parts=!lens.ortho && play.zoom<.75?24:8;
+    V3 step=mul3(axis,1./parts);
+    double len=sqrt(axis.x*axis.x+axis.z*axis.z);
+    int tight=!temporal && scene_hdr==DXGI_FORMAT_R16G16B16A16_FLOAT && len>.005;
+    double nx=tight?fabs(axis.z)/len:1.,nz=tight?fabs(axis.x)/len:1.;
+    for(int i=0;i<parts;i++,p=add3(p,step)){
         V3 q=add3(p,step);
-        double k=4.5*(.008+.26*fmax(p.y,q.y));
-        double a=fmax(fmin(p.x,q.x)-k,-t->w-.11),c=fmin(fmax(p.x,q.x)+k,t->w+.11);
-        double d=fmax(fmin(p.z,q.z)-k,-t->l-.11),e=fmin(fmax(p.z,q.z)+k,t->l+.11);
+        double hi=fmax(p.y,q.y),lo=fmin(p.y,q.y);
+        double k=tight?shadow_radius(lo,hi):4.5*(.008+.26*hi);
+        if(!k)continue;
+        // Inside the segment the shortest vector is perpendicular to the
+        // projected axis. The two clamped ends still have circular caps.
+        double cap=!tight?0.:!i?shadow_radius(p.y,p.y):i==parts-1?shadow_radius(q.y,q.y):0.;
+        double rx=fmax(k*nx,cap)+.0001,rz=fmax(k*nz,cap)+.0001;
+        double a=fmax(fmin(p.x,q.x)-rx,-t->w-.11),c=fmin(fmax(p.x,q.x)+rx,t->w+.11);
+        double d=fmax(fmin(p.z,q.z)-rz,-t->l-.11),e=fmin(fmax(p.z,q.z)+rz,t->l+.11);
         if(a>c||d>e)continue;
         Region part=visible_cloth(a,c,d,e);
         if(cache.track)include_tiles(cache.shadow,footprint(part));

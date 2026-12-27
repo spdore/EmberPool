@@ -1,6 +1,7 @@
 // Native end-to-end harness. Every sample goes through the game loop,
 // an actual swap chain, Present(0) and a fence drain at the end of the run.
 #include "input-test.h"
+#include "bounds-test.h"
 #include "audio-test.h"
 #include "replay.h"
 static void render_game(double dt){
@@ -193,6 +194,7 @@ static void tests(LPWSTR args,double start){
     }
 }
 static void run(LPWSTR args,double start){
+    if(headless && wcsstr(args,L"--bounds-test")){test_bounds();return;}
     if(headless && wcsstr(args,L"--audio-test")){test_audio(args);return;}
     kernel=select_kernel(wcsstr(args,L"--sse2")?1:2);
     use_frustum=!wcsstr(args,L"--all");

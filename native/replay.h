@@ -30,6 +30,11 @@ static void replay_stroke(unsigned i,int sn){
     next_local(step<22?.08:.037);
     if(step==33 && play.phase!=ROLLING)fatal("Stroke did not start");
 }
+static int occupied(const TileMask a){
+    int n=0;
+    for(int j=0;j<cache.rows;j++)for(int k=0;k<ROW_WORDS;k++)n+=__builtin_popcountll(a[j][k]);
+    return n;
+}
 static void replay_input(LPWSTR args){
     int sn=wcsstr(args,L"--sn")!=NULL;
     int grid=wcsstr(args,L"--strokes")!=NULL;
@@ -42,6 +47,7 @@ static void replay_input(LPWSTR args){
     if(play.phase==PLACING)start_aim();
     double line=play.stick.a;
     for(unsigned i=0;i<REPLAY_FRAMES;i++){
+        unsigned previous=cache.pages.overflow;
         if(!grid && i<80){
             if(i<32)aim_delta(line+.022*sin(.5*i)-play.stick.a);
             if(i>=32&&i<46)change_power(.03+.06*(i-32));
@@ -90,6 +96,11 @@ static void replay_input(LPWSTR args){
             fps=(i%13==1)?99.:1102.;
             next_local(i<80?.053:.036);
             if(i==100 && play.phase!=ROLLING)fatal("Expected a live shot");
+        }
+        if(cache.paged && cache.pages.overflow!=previous && wcsstr(args,L"--trace-pages")){
+            log_line("Needs %u: %d + layers %d shadow %d pulse %d powder %d path %d tip %d %d %d",
+                i,occupied(cache.required),occupied(cache.foreground),occupied(cache.shadow),effects.pulse,
+                effects.clear,guides.main.n,effects.cue,(int)(1000.*play.pitch),(int)(1000.*play.zoom));
         }
         if(i==wanted){capture_screen(L"work/native/replay.bmp");return;}
         if(at)finish_screen();
