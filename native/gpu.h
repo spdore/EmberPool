@@ -9,24 +9,7 @@
 #define TAU 6.28318530717958647692
 #define PI 3.14159265358979323846
 
-typedef struct {
-    const uint8_t *p;
-    uint32_t n;
-} Asset;
-static Asset asset(const char *name) {
-    if(assets_len<8 || memcmp(assets,"EMBER02",8)!=0)fatal("Archive version mismatch");
-    size_t k=8;
-    while(k+32<=assets_len) {
-        const char *key=(const char*)(assets+k);
-        uint32_t size;
-        memcpy(&size,key+28,4);
-        k+=32;
-        if(size>assets_len-k)fatal("Truncated archive");
-        if(strncmp(name,key,28)==0)return (Asset){assets+k,size};
-        k+=(size+7u)&~7u;
-    }
-    fatal("Missing asset %s",name);
-}
+#include "archive.h"
 
 #define VERIFY(expression) do { HRESULT hr_=(expression); if(FAILED(hr_))fatal("%s:%d: HRESULT 0x%08lx",__FILE__,__LINE__,(unsigned long)hr_); } while(0)
 #define INV(obj,fn,...) (obj)->lpVtbl->fn(obj, ##__VA_ARGS__)

@@ -129,6 +129,9 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE prev,LPWSTR args,int mode){
     if(!source)fatal("Asset archive missing");
     assets=LockResource(LoadResource(app,source));
     assets_len=SizeofResource(app,source);
+    open_archive(assets,assets_len);
+    log_line("Assets %zu bytes, %u entries in %.2f ms",assets_len,file_count,(now()-start)*1000.);
+    if(headless && wcsstr(args,L"--check-assets"))check_archive();
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     if(FAILED(CoInitializeEx(NULL,COINIT_APARTMENTTHREADED)) ||
        FAILED(CoCreateInstance(&CLSID_WICImagingFactory,NULL,CLSCTX_INPROC_SERVER,
@@ -156,6 +159,7 @@ int WINAPI wWinMain(HINSTANCE app,HINSTANCE prev,LPWSTR args,int mode){
     run(args,start);
     DestroyWindow(window);
     IWICImagingFactory_Release(wic);CoUninitialize();
+    free(archive_heap);
     if(report)fclose(report);
     return 0;
 }

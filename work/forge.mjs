@@ -8,6 +8,7 @@ import { attributes } from '../app/engine/instances.mjs'
 import { bounds } from '../app/engine/bounds.mjs'
 import { table } from '../app/game.mjs'
 import { sessions, arrange } from '../app/sessions.mjs'
+import { packNative } from './native-pack.mjs'
 
 const out='work/native'
 fs.mkdirSync(out,{recursive:true})
@@ -22,10 +23,12 @@ for(const file of fs.readdirSync('native').filter(name=>name.endsWith('.h')).sor
 }
 fs.writeFileSync(out+'/alphabet.h','static const unsigned short alphabet[]={'+[...alphabet].join(',')+'};\n')
 const entries=new Map()
+const layouts=new Map()
 const binary=a=>Buffer.from(a.buffer,a.byteOffset,a.byteLength)
-function add(name,buffer) {
+function add(name,buffer,layout=0) {
   if(entries.has(name)||name.length>=28)throw Error(name)
   entries.set(name,buffer)
+  layouts.set(name,layout)
 }
 // Each event is 6 bytes: absolute tick, voice, pitch, length and velocity.
 // Audio is generated on the target CPU. No rendered music is shipped.
@@ -39,12 +42,12 @@ for(let i=0;i<sessions.length;i++){
     notes.writeUInt16LE(tick,4+j*6)
     notes.set(args,6+j*6)
   }
-  add('session'+i,notes)
+  add('session'+i,notes,3)
   names.push('L'+JSON.stringify(title))
 }
 fs.writeFileSync(out+'/setlist.h','static const wchar_t *const setlist[]={'+names.join(',')+'};\n')
 for(const [key,pcm] of Object.entries(JSON.parse(fs.readFileSync('online/impacts.json','utf8'))))
-  add('fx-'+key,Buffer.from(pcm,'base64'))
+  add('fx-'+key,Buffer.from(pcm,'base64'),2)
 function mesh(name,m,instances=1) {
   const {data,indices,count}=m.finish()
   if(indices.BYTES_PER_ELEMENT!==2)throw Error('16 bit index budget: '+name)
@@ -62,7 +65,7 @@ function mesh(name,m,instances=1) {
     })
     parts.push(binary(attributes(m.records)),binary(fixed))
   }
-  add(name,Buffer.concat(parts))
+  add(name,Buffer.concat(parts),1)
 }
 function stamps(name,s) {add(name,binary(new Float32Array(s)))}
 const room=buildRoom()
@@ -88,14 +91,17 @@ for(const name of ['numbers','artwork','labels','scratches'])add(name,fs.readFil
 for(const name of ['indirect','crest','gauge','score','button','angle','eight','reds','choice0','choice1','spinrim','strike'])
   add(name,fs.readFileSync('app/assets/'+name+'.png'))
 
-const bin=[Buffer.from('EMBER02\0')]
-for(const [name,buf] of entries) {
-  const header=Buffer.alloc(32)
-  header.write(name)
-  header.writeUInt32LE(buf.length,28)
-  bin.push(header,buf,Buffer.alloc(-buf.length&7))
+const data=packNative(entries,layouts)
+if(process.env.CHECK_PACK){
+  const raw=[]
+  for(const [name,buf] of entries){
+    const header=Buffer.alloc(32)
+    header.write(name)
+    header.writeUInt32LE(buf.length,28)
+    raw.push(header,buf)
+  }
+  fs.writeFileSync(out+'/unpacked.bin',Buffer.concat(raw))
 }
-const data=Buffer.concat(bin)
 fs.writeFileSync(out+'/ember.pak',data)
 fs.writeFileSync(out+'/assets.rc',
   '1 ICON "app/assets/pool.ico"\n20 RCDATA "work/native/ember.pak"\n')
