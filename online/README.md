@@ -13,7 +13,9 @@ The room owner chooses the rules and shares the six-digit code. The server accep
 An explicit exit closes the room. A disconnected seat is retained for five minutes. Refreshing the same tab uses its session storage to resume. Active rooms live in process memory and do not survive a server restart. Run a single server instance. The reverse proxy must forward WebSocket upgrades at /play and preserve the browser Origin. By default the example runs on loopback. For a custom hostname, set ORIGIN to the full public HTTP(S) origin before building and pass the same ORIGIN to the server or to Compose. The build uses it for the WebSocket content security policy. Never commit a production environment file.
 
 
-Music by Kevin MacLeod (incompetech.com), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The audio frames are unchanged. The distributed files retain the title, artist and composer tags. Other metadata and artwork were removed. Playback applies volume automation.
+The default station synthesizes 24 original tracks locally from the arrangements in `app/sessions.mjs`. Open the music settings to switch to one of the three optional recordings. The initial menu does not preload the recordings. Run `node online/transport-test.mjs` after building to check transfer sizes, cache validation, and compressed responses.
+
+The optional recordings are by Kevin MacLeod (incompetech.com), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The audio frames are unchanged. The distributed files retain the title, artist and composer tags. Other metadata and artwork were removed. Playback applies volume automation.
 
 - [George Street Shuffle](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1300035)
 - [Night on the Docks - Sax](https://incompetech.com/music/royalty-free/index.html?isrc=USUAN1100137)

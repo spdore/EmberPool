@@ -6,7 +6,21 @@
 
 一款可以离线练习、也可以开房约朋友对战的 3D 台球游戏。支持中式八球、斯诺克和绝技八球。绝技模式下可以消耗能量打出裂阵、定星、引潮和回锋。
 
-## 快速开始
+## Windows 原生版
+
+原生版支持离线人机对局。双击 `work/bin/Ember.exe`，在主菜单按 1 进入中式八球、2 进入绝技八球、3 进入斯诺克。游戏默认使用桌面分辨率和每个方向两倍超采样。按 F3 查看帧率，按 Esc 调整音乐、视角和全屏设置。Tab 可以隐藏或恢复球桌上的操作面板。
+
+从源码构建需要 Windows x64、支持 Direct3D 12 的显卡与驱动、MinGW-w64 GCC 和 windres、含 x64 fxc 的 Windows SDK、Node.js 24 和 npm。在项目根目录打开 PowerShell。
+
+```powershell
+npm ci
+./work/native-build.ps1 -Kernels -CheckAssets
+./work/bin/Ember.exe --fps
+```
+
+生成的 exe 内嵌模型、着色器、音效和 24 首实时合成的爵士乐，运行时无需 Node.js 或网络。可以加 `--eight`、`--skill` 或 `--sn` 跳过主菜单。原生版默认锁定瞄准机位，按 L 切换跟随。
+
+## 网页、联机与 Electron
 
 使用 Node.js 24 和 npm。在项目根目录执行以下命令。
 
@@ -38,13 +52,11 @@ node server.cjs
 ## 项目结构
 
 - [app](app/) 包含游戏规则、360 Hz 物理模拟、电脑对手与桌面入口。
-- [app/engine](app/engine/) 使用 WebGL 2，复用对称球桌和酒瓶网格，用解析球面绘制台球和旋转的号码。渲染前会剔除视野外的家具。固定机位在显存预算内局部更新画面，额外的显示缓存上限为 16 MiB。4K 超采样时跳过背景缓存，静止画面直接从已有的 HDR 颜色缓冲输出。
+- [app/engine](app/engine/) 使用 WebGL 2，复用对称球桌和酒瓶网格。台球的包围矩形只用来限定着色区域，着色器逐像素计算球面位置、深度、旋转号码和反光。固定机位复用未改变的区域，4K 可按需保存局部 HDR 与深度。镜头移动时重新绘制。拉远时保持原网格和材质细节。
+- [app/sessions.mjs](app/sessions.mjs) 定义 24 首曲目。浏览器使用 Web Audio，原生版使用自己的混音器。网页版另可手动选听原有录音。
 - [online](online/) 提供浏览器构建、WebSocket 房间和服务端击球结算。[联机说明与音频署名](online/README.md)列出了配置和素材来源。
 - [work](work/) 包含测试、贴图生成和 Blender 脚本。日常游玩与构建无需重做烘焙。
-- [native](native/) 包含 Windows Direct3D 12 渲染实验、HLSL 着色器、C 物理引擎和汇编内核。
-
-> [!NOTE]
-> 原生程序目前用于离屏测试、截图及性能测量。完整可玩版本请使用网页或 Electron 入口。
+- [native](native/) 包含 Win32 游戏循环、Direct3D 12 渲染器、HLSL、C 物理模拟及汇编。Windows x64 构建在启动时选择 AVX2 或 SSE2。可用 `--sse2` 强制走兼容路径，`--paged` 强制使用分块背景缓存。缓存空间不足时自动重画。
 
 ## 验证
 
@@ -58,13 +70,23 @@ node server.cjs
 
 可用 `BENCH_RES`、`BENCH_PAIRS`（正偶数）、`BENCH_FRAMES` 调整分辨率、配对轮次和移动镜头的每轮帧数。固定机位的 `map`、`roll` 和 `still` 每轮默认至少测 60 帧，可用 `BENCH_FIXED_FRAMES` 单独指定。用 `GAME_MODES`、`GAME_ACTIONS` 选择逗号分隔的场景，例如 `eight,sn` 和 `aim,far,map,roll`。请在同一设备、相近功耗和负载条件下比较。
 
-### 原生实验
+### 原生画质与性能
 
-原生实验需要 Windows x64、MinGW-w64 GCC、windres 和 Windows SDK 的 fxc。安装根目录依赖后在 PowerShell 中运行以下命令。
+先构建当前原生版，再运行下列命令。脚本依次使用同一个日志和工作目录，每次运行一个即可。参考版由本地 Git 对象 `9e6dca0` 构建，无需下载。Control 保留原始执行流程，ControlTrace 仅加入相同的计时和固定步长回放。
 
 ```powershell
-./work/native-build.ps1 -Kernels
-./work/bin/Ember.exe --test --bench --taa --seconds=5
+./work/reference-build.ps1 -Stock
+node work/verify-native.cjs work/bin/Ember.exe work/bin/Control.exe
+node work/verify-native-replay.cjs
+$env:GAME_MODES='eight'
+$env:GAME_ACTIONS='steady,low,map,roll,skill,aim,orbit'
+$env:BENCH_RES='2560x1440'
+$env:BENCH_FRAMES='1200'
+$env:BENCH_SECONDS='3.8'
+$env:BENCH_PAIRS='2'
+node work/benchmark-native.cjs work/bin/ControlTrace.exe work/bin/Ember.exe
 ```
 
-结果写入 `work/reports/native.log`。去掉 `--taa` 可对照全程超采样路径。
+比较结果保存在 `work/reports/native-paired.json`。脚本交替运行两版，在隐藏窗口使用实际交换链和 Present(0)，计入末帧 GPU 完成时间。固定帧数时，秒数指回放中的游戏时间。输出是渲染吞吐率，显示器实际刷新次数另计。可用时同时记录每轮前后的显卡温度、频率、占用与降频标记。请把固定机位、移动镜头和不同负载分开比较。
+
+旧版没有操作面板。测新版带界面表现时，可从项目根目录运行 `./work/bin/Ember.exe --test --hud --bench --seconds=3 --scenes=steady,roll,skill,aim,orbit`，退出后读取 `work/reports/native.log`。更多检查见[测试说明](work/verification.md)。
