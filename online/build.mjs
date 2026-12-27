@@ -1,6 +1,7 @@
 import { vectorSkin } from './skin.mjs'
 import { precompress, storeImpacts } from './transport.mjs'
 import { packedImage } from '../work/archived-png.mjs'
+import { textureFile } from '../work/raster-cache.mjs'
 import { build } from 'esbuild'
 import { createHash } from 'node:crypto'
 import { statSync, mkdirSync, readFileSync, writeFileSync, cpSync } from 'node:fs'
@@ -22,7 +23,30 @@ const manifest = Object.fromEntries(
     return [name, { size: statSync(path).size, version: version(path) }]
   }),
 )
-mkdirSync('dist/public', { recursive: true })
+const extras=[]
+let preload='',crest='url(assets/crest.png?v='+manifest['crest.png'].version+')'
+for(const [name,out] of [['indirect.png','light.bin'],['crest.png','crest.bin']]){
+  const file=manifest[name]
+  const packed=textureFile('../app/assets/'+name,'../work/native/png-cache')
+  if(packed.toString('ascii',0,4)!=='EPX1'){
+    preload+='<link rel="preload" as="image" href="/assets/'+name+'?v='+file.version+'">'
+    continue
+  }
+  const target='dist/public/'+out,worker='dist/public/picture.js'
+  writeFileSync(target,packed)
+  if(!extras.length){
+    await build({
+      absWorkingDir:import.meta.dirname,
+      entryPoints:['../app/picture-worker.mjs'],
+      bundle:true,minify:true,outfile:worker,
+    })
+    extras.push('picture.js')
+  }
+  file.stream={url:'/'+out+'?v='+version(target),worker:'/picture.js?v='+version(worker),size:packed.length}
+  preload+='<link rel="preload" as="fetch" crossorigin href="'+file.stream.url+'">'
+  extras.push(out)
+  if(name==='crest.png')crest='var(--crest, none)'
+}
 const bank='dist/public/impacts.bin'
 storeImpacts('impacts.json',bank)
 for (const [entry, outfile] of [
@@ -52,7 +76,7 @@ const read = (p) => readFileSync(p, 'utf8')
 writeFileSync(
   'dist/public/style.css',
   vectorSkin(read('../app/style.css') + '\n' + read('web.css'))
-    .replaceAll('assets/crest.png','assets/crest.png?v='+manifest['crest.png'].version),
+    .replaceAll('url(assets/crest.png)',crest),
 )
 writeFileSync(
   'dist/public/index.html',
@@ -68,7 +92,7 @@ writeFileSync(
     <progress aria-label="球房资源加载进度" max="1"></progress><small>正在检查资源…</small>
     </section></div>`,
     )
-    .replace('<title>', '<link rel="preload" as="image" href="/assets/indirect.png?v='+manifest['indirect.png'].version+'"><link rel="icon" href="/assets/pool.ico"><title>'),
+    .replace('<title>', preload+'<link rel="icon" href="/assets/pool.ico"><title>'),
 )
 const html = 'dist/public/index.html'
 writeFileSync(
@@ -81,4 +105,4 @@ writeFileSync(
 cpSync('music', 'dist/public/music', { recursive: true })
 cpSync('node_modules/ws/LICENSE', 'dist/WS-LICENSE')
 cpSync('compose.yml', 'dist/compose.yml')
-precompress(['index.html','bundle.js','style.css','opponent.js','impacts.bin'].map(n=>'dist/public/'+n))
+precompress(['index.html','bundle.js','style.css','opponent.js','impacts.bin','assets/pool.ico',...extras].map(n=>'dist/public/'+n))

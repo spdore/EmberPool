@@ -20,8 +20,10 @@ const browser = await chromium.launch({
 })
 const context = await browser.newContext({ viewport: { width: 1100, height: 690 } })
 const errors = []
-async function open() {
+async function open(fallback=false) {
   const page = await context.newPage()
+  if(fallback)
+    await page.route('**/picture.js?*',route=>route.fulfill({contentType:'text/javascript',body:'self.onmessage=()=>self.postMessage(null)'}))
   if (process.env.TEST_LOCAL_ASSETS)
     await page.route('**/assets/*', (route) =>
       route.fulfill({
@@ -32,6 +34,25 @@ async function open() {
       }),
     )
   await page.addInitScript(() => {
+    // Compare the actual uploaded, flipped RGBA texture in both clients.
+    const put=WebGL2RenderingContext.prototype.texImage2D
+    WebGL2RenderingContext.prototype.texImage2D=function(...args){
+      const image=args[5]
+      const result=put.apply(this,args)
+      if(args.length===6 && image?.width===1280 && image.height===1280 && !window.lightCheck){
+        const old=this.getParameter(this.READ_FRAMEBUFFER_BINDING),tmp=this.createFramebuffer()
+        const pixels=new Uint8Array(image.width*image.height*4)
+        this.bindFramebuffer(this.READ_FRAMEBUFFER,tmp)
+        this.framebufferTexture2D(this.READ_FRAMEBUFFER,this.COLOR_ATTACHMENT0,this.TEXTURE_2D,this.getParameter(this.TEXTURE_BINDING_2D),0)
+        this.readPixels(0,0,image.width,image.height,this.RGBA,this.UNSIGNED_BYTE,pixels)
+        this.bindFramebuffer(this.READ_FRAMEBUFFER,old)
+        this.deleteFramebuffer(tmp)
+        window.lightCheck=crypto.subtle.digest('SHA-256',pixels).then(digest=>({
+          source:image.constructor.name,bytes:pixels.length,valid:pixels.some(v=>v>0&&v<255),digest:[...new Uint8Array(digest)]
+        }))
+      }
+      return result
+    }
     const Native = window.Audio
     window.Audio = class extends Native {
       constructor() {
@@ -66,8 +87,36 @@ async function open() {
 }
 const wait = (p, s) => p.waitForSelector('body[data-stage="' + s + '"]', { timeout: 40000 })
 try {
-  const [a, b] = [await open(), await open()]
+  const [a, b] = [await open(), await open(true)]
   console.log('loaded')
+  const texture=page=>page.evaluate(()=>window.lightCheck)
+  const [small,backup]=await Promise.all([texture(a),texture(b)])
+  assert.equal(small?.source,'ImageData')
+  assert.equal(backup?.source,'HTMLImageElement')
+  assert.equal(small.valid,true)
+  assert.deepEqual(small.digest,backup.digest)
+  const maps=page=>page.evaluate(()=>performance.getEntriesByType('resource').map(r=>new URL(r.name).pathname).filter(s=>/light\.bin|indirect\.png/.test(s)))
+  assert.deepEqual(await maps(a),['/light.bin'])
+  assert.ok((await maps(b)).includes('/assets/indirect.png'))
+  console.log('Light transfer and fallback verified, identical GPU textures',small.bytes,'bytes')
+  const crest=page=>page.evaluate(async()=>{
+    const url=getComputedStyle(document.querySelector('h1')).backgroundImage.slice(5,-2)
+    const image=new Image()
+    image.src=url
+    await image.decode()
+    const canvas=new OffscreenCanvas(image.width,image.height)
+    const ctx=canvas.getContext('2d')
+    ctx.drawImage(image,0,0)
+    const pixels=ctx.getImageData(0,0,image.width,image.height).data
+    const urls=performance.getEntriesByType('resource').map(e=>new URL(e.name).pathname)
+    return {blob:url.startsWith('blob:'),png:urls.includes('/assets/crest.png'),digest:[...new Uint8Array(await crypto.subtle.digest('SHA-256',pixels))]}
+  })
+  const ca=await crest(a),cb=await crest(b)
+  assert.equal(ca.blob,true)
+  assert.equal(ca.png,false)
+  assert.equal(cb.png,true)
+  assert.deepEqual(ca.digest,cb.digest)
+  console.log('Crest and fallback render identically')
   assert.equal(await a.evaluate(() => performance.getEntriesByType('resource').some(e=>/impacts\.bin|\.mp3/.test(e.name))),false)
   await a.waitForTimeout(700)
   await a.screenshot({ path: 'online/menu.jpg' })

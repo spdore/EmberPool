@@ -34,7 +34,7 @@ const server = createServer((req, res) => {
   const file = req.url.split('?')[0].replace(/^\/$/, '/index.html')
   let path = 'public' + file
   let stat =
-    /^\/(index\.html|style\.css|bundle\.js|opponent\.js|impacts\.bin|music\/(george|brunch|docks)\.mp3|assets\/[\w-]+\.(png|jpg|ico|glb))$/.test(
+    /^\/(index\.html|style\.css|bundle\.js|opponent\.js|picture\.js|light\.bin|crest\.bin|impacts\.bin|music\/(george|brunch|docks)\.mp3|assets\/[\w-]+\.(png|jpg|ico|glb))$/.test(
       file,
     ) && statSync(path, { throwIfNoEntry: false })
   if (!stat) {
@@ -42,7 +42,7 @@ const server = createServer((req, res) => {
     return
   }
   let coding=''
-  if(/\.(js|css|html|bin)$/.test(file)){
+  if(/\.(js|css|html|bin|ico)$/.test(file)){
     res.setHeader('Vary','Accept-Encoding')
     const chosen=encodingFor(req.headers['accept-encoding'])
     if(chosen){
@@ -59,7 +59,7 @@ const server = createServer((req, res) => {
     'Cache-Control',
     file.startsWith('/music/')
       ? 'public,max-age=604800'
-      : file.startsWith('/assets/') || file==='/impacts.bin'
+      : file.startsWith('/assets/') || file.endsWith('.bin') || file==='/picture.js'
         ? 'public,max-age=86400'
         : 'no-cache',
   )

@@ -27,11 +27,11 @@ try{
     try{await query('','identity');break}
     catch(err){if(i===99)throw err;await delay(40)}
   }
-  const initial=['index.html','style.css','bundle.js','assets/indirect.png','assets/crest.png','assets/pool.ico']
+  const initial=['index.html','style.css','bundle.js','picture.js','light.bin','crest.bin','assets/pool.ico']
   const result={initial:0,withSound:0,sizes:{}}
-  for(const file of [...initial,'opponent.js','impacts.bin']){
+  for(const file of [...initial,'opponent.js','impacts.bin','assets/indirect.png','assets/crest.png']){
     const source=readFileSync(join(dist,'public',file))
-    const coded=/\.(js|css|html|bin)$/.test(file)
+    const coded=/\.(js|css|html|bin|ico)$/.test(file)
     const plain=await query(file,'identity')
     assert.equal(plain.status,200)
     assert.ok(source.equals(plain.body))
@@ -54,7 +54,7 @@ try{
   }
   result.withSound=result.initial+result.sizes['impacts.bin'].br
   assert.equal((await query('bundle.js.br','br')).status,404)
-  assert.ok(result.initial<1_300_000)
+  assert.ok(result.initial<900_000)
   console.table(result.sizes)
   console.log('Cold menu payload',result.initial,'bytes, with PCM effects',result.withSound)
   mkdirSync(join(root,'../work/reports'),{recursive:true})

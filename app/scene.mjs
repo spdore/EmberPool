@@ -132,7 +132,7 @@ async function prepare() {
   paths=pathBuffer(gl)
   rubTip=chalkAction(gl,gpu)
   cue=geometry(gl,buildCue())
-  const {image,update}=await bake
+  const {image,update,crestReady}=await bake
   tex=loadSurfaces(gl,image)
   programs={}
   for(const [name,p] of Object.entries(pending))programs[name]=link(gl,p,units)
@@ -141,6 +141,7 @@ async function prepare() {
   update(.88,'生成反射和球面')
   captureLight()
   if(game)deck=uploadTable(game.t)
+  if(crestReady)await crestReady
   update(1,'球房就绪')
   ready=true
 }
