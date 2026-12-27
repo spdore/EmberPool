@@ -42,6 +42,54 @@ test('tile boundaries include adjacent filter taps and clip at the framebuffer e
   assert.deepEqual(rectangles,[[0,0,395,201]])
 })
 
+test('sparse damage joins 32-bit runs and retains the partial last tile',()=>{
+  const view=new Float32Array(frameFloats)
+  const width=72*64+18,height=64*3
+  writeCamera(view,projection([0,2,0],[0,-1,0],[0,0,-1],1,width/height,true))
+  const area=coverage(width,height,64)
+  function mark(first,last){
+    for(let x=first;x<=last;x++){
+      const center=Math.min(width-9,x*64+32)
+      area.effect([(center-width/2)/96,0,1,-1])
+    }
+  }
+  function row(merged){
+    const out=[]
+    area.regions((...args)=>out.push(args),merged)
+    return out
+  }
+  area.start(view)
+  mark(0,0);mark(31,32);mark(63,64);mark(72,72)
+  assert.deepEqual(row(false),[[0,64,64,128],[1984,64,2112,128],[4032,64,4160,128],[4608,64,width,128]])
+  area.start(view,true)
+  mark(1,30);mark(33,62);mark(65,71)
+  assert.deepEqual(row(true),[[0,64,width,128]])
+  area.all()
+  assert.deepEqual(row(false),[[0,0,width,height]])
+})
+
+test('restoring one contact also repairs overlapping neighbours up to slot 21',()=>{
+  const v=new Float32Array(frameFloats)
+  writeCamera(v,projection([0,2,0],[0,-1,0],[0,0,-1],1,2,true))
+  v[22]=.03
+  v[25]=4
+  v[32]=22
+  const area=coverage(4096,2048,32)
+  // Visit the far end first so a single forward sweep would miss it.
+  for(const [id,x] of [[0,-.9],[2,.36],[8,.18],[21,0]])v.set([x,.03,0,.03],40+4*id)
+  area.start(v)
+  area.locate(v)
+  assert.equal(area.balls(v,true),(1<<21)|(1<<8)|(1<<2)|1)
+  area.effect([0,0,1,-1])
+  assert.equal(area.balls(v,true),1)
+  area.start(v,true)
+  v[43]=0
+  area.balls(v,false)
+  const bounds=[]
+  area.regions((...r)=>bounds.push(r))
+  assert(bounds.some(([x,,u])=>x<1126 && u>1126),'dropped ball left a stale footprint')
+})
+
 test('frame size uses physical pixels even above 200 percent DPI', () => {
   for (const dpi of [1, 1.25, 1.5, 2, 2.5, 3]) {
     const { w, h, samples } = frameSize(1536, 864, dpi, 16384)

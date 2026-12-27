@@ -56,6 +56,47 @@ function compare() {
       }
     }
   }
+  // Vary the moving layers for many frames before comparing the output.
+  // This exercises the actual history of the render targets, including
+  // the first stroke after a saved rack and the depth clear during chalk.
+  for(const mode of ['eight','sn']){
+    debugGame().start(mode)
+    if(debugGame().s.phase==='hand')document.querySelector('#ready').click()
+    const {g,s,render}=debugGame()
+    const draw=()=>{s.snap=true;render(g,s,0)}
+    const yaw=s.aim
+    for(const low of [false,true]){
+      Object.assign(s,{phase:'aim',top:false,lockAim:true,aim:yaw,anchorYaw:yaw,orbit:0,
+        pitch:low?.105:.378,zoom:low?.72:1.22,guide:true,time:20,chalkAt:-20})
+      for(const [i,scenario] of ['turn','spin','chalk','wipe','drop','stroke','guide','move'].entries()){
+        cache.enabled=true
+        draw();draw();draw()
+        if(!frame.base.bodies)throw Error('Missing saved spheres at '+scenario)
+        for(let j=0;j<7;j++){
+          s.time+=.031
+          s.aim=yaw+.16*Math.sin(j*1.3+i*.6)
+          s.pull=.017+.017*j
+          s.high=.61*Math.sin(i+j)
+          s.elev=j%2?.1:0
+          if(scenario==='spin' && j===2)g.b[2].view.q.set([0,0,0,1])
+          if(scenario==='chalk')s.chalkAt=s.time-.25
+          if(scenario==='wipe' && j===3)s.time+=2
+          if(scenario==='drop'){
+            g.b[1].off=true
+            g.b[1].view.drop=(j+1)/7
+          }
+          if(scenario==='guide')s.guide=j%2===1
+          if(scenario==='stroke')s.phase='strike'
+          if(scenario==='move')g.b.at(-1).x=.33*Math.sin(i+j)
+          draw()
+        }
+        compareFull(draw,mode,(low?'low-':'locked-')+scenario,i)
+        s.phase='aim'
+        g.b[1].off=false
+        g.b[1].view.drop=0
+      }
+    }
+  }
   // The camera and balls stay fixed. Guide uploads, time-based overlays,
   // and their disappearance must each invalidate the previous image.
   debugGame().start('skill')
