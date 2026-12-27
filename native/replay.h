@@ -22,7 +22,10 @@ static void replay_stroke(unsigned i,int sn){
     }
     if(!view && step==5){play.game.chalk=.5;go(CHALK_UP);}
     if(!sn && view==1 && step==9)go(SKILL_ONE);
-    if(step==22)fire();
+    if(step==22){
+        log_line("Underlay view %u: %zu of %zu bytes, %u regions",view,cache.patch_bytes,static_size-static_len,cache.saved);
+        fire();
+    }
     next_local(step<22?.08:.037);
     if(step==33 && play.phase!=ROLLING)fatal("Stroke did not start");
 }

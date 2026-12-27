@@ -20,8 +20,9 @@ static struct {
     TileMask mask,shown[BACKBUFFERS],shadow;
     unsigned valid,live;
     TileRect ball[22];
-    UnderBall under[22];
+    UnderBall under[22*16];
     unsigned saved,restored;
+    size_t patch_bytes;
     int skip_underlay;
     float objects[304-32];
     RectStamp spans[MAX_ROWS*((MAX_COLS+1)/2)];
@@ -150,25 +151,77 @@ static void refresh_balls(void){
 // Keep an exact copy of the bare pixels hidden by the balls in the unused
 // tail of the geometry buffer. This costs no additional GPU allocation.
 // Depth is always copied as a whole surface, before rasterizing the balls.
-static unsigned plan_underlay(void){
-    if(!cache.baked_bodies || coverage!=1 || cache.skip_underlay)return 0;
+typedef struct {V3 centre;double r;} ProjectedBall;
+static Region sphere_extent(ProjectedBall ball){
+    const V3 c=ball.centre;
+    const double r=ball.r;
+    double x=c.x,y=c.y,rx=r,ry=r;
+    if(!lens.ortho){
+        const double k=c.z*c.z-r*r;
+        if(k<.00001 || c.z<=r)return (Region){0,0,gpu_w,gpu_h};
+        x=c.x*c.z/k;y=c.y*c.z/k;
+        rx=r*sqrt(c.x*c.x+k)/k;
+        ry=r*sqrt(c.y*c.y+k)/k;
+    }
+    return (Region){.5*gpu_w*(1.+lens.sx*(x-rx)),.5*gpu_h*(1.+lens.shift+lens.sy*(y-ry)),
+                    .5*gpu_w*(1.+lens.sx*(x+rx)),.5*gpu_h*(1.+lens.shift+lens.sy*(y+ry))};
+}
+// Projected sphere silhouette in a horizontal band. At screen slope t,
+// the quadratic ray test bounds x by a linear centre plus/minus sqrt(Q).
+// Bound the two terms independently, including the apex of the parabola.
+// Only needed for a close-up that cannot fit a single box per ball.
+static Region clip_sphere_band(ProjectedBall ball,Region b,int y0,int y1){
+    V3 c=ball.centre;
+    double r=ball.r;
+    double lo=(1.-2.*(y1+3.)/gpu_h-lens.shift)/lens.sy;
+    double hi=(1.-2.*(y0-3.)/gpu_h-lens.shift)/lens.sy;
+    double a=c.x,d=c.x,radius=r;
+    if(lens.ortho){
+        double q=c.y-clampd(c.y,lo,hi);
+        radius=sqrt(fmax(0.,r*r-q*q));
+    }else{
+        double z2=c.z*c.z-r*r,k=c.y*c.y+z2;
+        if(z2<.00001 || c.z<=r)return b;
+        double t=clampd(c.y*c.z/z2,lo,hi);
+        double m=c.y*t+c.z;
+        radius=sqrt(fmax(0.,(k+c.x*c.x)*(m*m-k*(1.+t*t))))/k;
+        a=c.x*(c.y*lo+c.z)/k;
+        d=c.x*(c.y*hi+c.z)/k;
+    }
+    b.x0=fmax(b.x0,.5*gpu_w*(1.+lens.sx*(fmin(a,d)-radius)));
+    b.x1=fmin(b.x1,.5*gpu_w*(1.+lens.sx*(fmax(a,d)+radius)));
+    return b;
+}
+static unsigned pack_underlay(int bands){
     size_t offset=static_len;
     unsigned count=0;
     for(unsigned mask=cache.live;mask;mask&=mask-1){
         const float *p=gpu_data+40+4*__builtin_ctz(mask);
-        Region b=no_region();
-        include_point(&b,p[0],p[1],p[2],p[3]);
-        UINT x0=(UINT)clampd(floor(b.x0-3.),0,gpu_w),x1=(UINT)clampd(ceil(b.x1+3.),0,gpu_w);
-        UINT y0=(UINT)clampd(floor(gpu_h-b.y1-3.),0,gpu_h),y1=(UINT)clampd(ceil(gpu_h-b.y0+3.),0,gpu_h);
-        if(x0>=x1 || y0>=y1)continue;
-        offset=ALIGN_SIZE(offset,D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
-        UINT pitch=ALIGN_SIZE((x1-x0)*8,D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
-        size_t end=offset+(size_t)pitch*(y1-y0);
-        if(end>static_size)return 0;
-        cache.under[count++]=(UnderBall){{x0,y0,0,x1,y1,1},{offset,{scene_color.format,x1-x0,y1-y0,1,pitch}}};
-        offset=end;
+        V3 v=sub3(v3(p[0],p[1],p[2]),lens.eye);
+        ProjectedBall ball={{dot3(v,lens.right),dot3(v,lens.up),dot3(v,lens.forward)},p[3]};
+        Region b=sphere_extent(ball);
+        UINT top=(UINT)clampd(floor(gpu_h-b.y1-3.),0,gpu_h),bottom=(UINT)clampd(ceil(gpu_h-b.y0+3.),0,gpu_h);
+        if(top>=bottom || b.x1< -3. || b.x0>gpu_w+3.)continue;
+        UINT rows=bands && bottom-top>=160?16:1;
+        for(UINT j=0;j<rows;j++){
+            UINT y0=top+(bottom-top)*j/rows,y1=top+(bottom-top)*(j+1)/rows;
+            Region box=rows>1?clip_sphere_band(ball,b,y0,y1):b;
+            UINT x0=(UINT)clampd(floor(box.x0-3.),0,gpu_w),x1=(UINT)clampd(ceil(box.x1+3.),0,gpu_w);
+            if(x0>=x1)continue;
+            offset=ALIGN_SIZE(offset,D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
+            UINT pitch=ALIGN_SIZE((x1-x0)*8,D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
+            cache.under[count++]=(UnderBall){{x0,y0,0,x1,y1,1},{offset,{scene_color.format,x1-x0,y1-y0,1,pitch}}};
+            offset+=(size_t)pitch*(y1-y0);
+        }
     }
-    return count;
+    cache.patch_bytes=offset-static_len;
+    return offset<=static_size?count:0;
+}
+static unsigned plan_underlay(void){
+    cache.patch_bytes=0;
+    if(!cache.baked_bodies || coverage!=1 || cache.skip_underlay)return 0;
+    unsigned count=pack_underlay(0);
+    return count || !cache.patch_bytes?count:pack_underlay(1);
 }
 static void transfer_underlay(int save){
     State state=save?COPY_IN:COPY_OUT;
