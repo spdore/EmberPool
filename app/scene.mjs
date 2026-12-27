@@ -5,7 +5,7 @@ import { program,link,geometry,pipe,sprites } from './engine/gpu.mjs'
 import { shaderPairs } from './engine/shaders.mjs'
 import { effect } from './engine/effects.mjs'
 import { addBalls,ballData,linearColor } from './engine/balls.mjs'
-import { buildCue,cuePose } from './engine/cue.mjs'
+import { buildCue,cuePose,cueOccluders } from './engine/cue.mjs'
 import { buildTable } from './engine/table.mjs'
 import { buildRoom } from './engine/room.mjs'
 import { frustum } from './engine/bounds.mjs'
@@ -20,7 +20,7 @@ const lens=rig(), transform=new Float32Array(16)
 let gl,frame,gpu,active,room,deck,cue,tex,programs,game,ready=false,shotTransform
 const decks=new Map()
 const planes=new Float32Array(24)
-let paths,rubTip,fx
+let paths,rubTip,fx,cueMask
 const green=[linearColor(0x0e605b),linearColor(0x217149)]
 
 function uploadRoom(){
@@ -157,6 +157,7 @@ async function prepare() {
   programs={}
   for(const [name,p] of Object.entries(pending))programs[name]=link(gl,p,units)
   shotTransform=gl.getUniformLocation(programs.cue,'transform')
+  cueMask=gl.getUniformLocation(programs.cue,'occluders')
   fx=gl.getUniformLocation(programs.skill,'fx')
   const light=loadSurfaces(gl,surfaces)
   gl.flush()
@@ -217,7 +218,8 @@ export function render(g,s,delta){
   data.set([g.b.length,+sn,0,0],32)
   data.set(green[+sn],36)
   ballData(g,delta,data)
-  const stick=cuePose(g,s,active,data,transform)
+  const occluders=cuePose(g,s,active,data,transform)?cueOccluders(data):-1
+  const stick=occluders>=0
   const drawGuide=s.phase==='hand' || (s.phase==='aim' && (s.guide || s.paths))
   if(drawGuide)paths.update(g,s)
   else paths.reset()
@@ -285,6 +287,7 @@ export function render(g,s,delta){
   if(stick){
     gl.enable(gl.CULL_FACE)
     gpu.use(p.cue)
+    gl.uniform1i(cueMask,occluders)
     gl.uniformMatrix4fv(shotTransform,false,transform)
     draw(p.cue,cue)
     damaged?.shaft()

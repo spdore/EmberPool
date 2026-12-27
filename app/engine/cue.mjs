@@ -55,5 +55,43 @@ export function cuePose(g,s,c,data,matrix) {
   const opacity=(1-aligned*(1-smooth(.025,.175,gap)))*smooth(.0008,.009,1-dx*u-dy*t-dz*q)
   const chalk=g.turn && !g.multiplayer?1:g.chalk
   data.set([x,y,z,chalk,x+dx*1.47,y+dy*1.47,z+dz*1.47,opacity],24)
-  return opacity>.001
+  // The fragment multiplies by two fades in [0,1] before this cut.
+  return data[31]>=Math.fround(.002)
+}
+
+// In camera coordinates a ball defines four planes around the part of
+// the shaft which can fade. Test the whole segment against each plane.
+// The .018 m swept radius covers both the 16 mm butt and roundoff.
+function outside(a,b,az,bz,x,z,r){
+  const lo=x-r,hi=x+r,p=a*z,q=b*z
+  const low=.018*(z+abs(lo)),high=.018*(z+abs(hi))
+  return (p<lo*az-low && q<lo*bz-low) || (p>hi*az+high && q>hi*bz+high)
+}
+export function cueOccluders(d){
+  const x=d[24]-d[0], y=d[25]-d[1], z=d[26]-d[2]
+  const u=d[28]-d[0], v=d[29]-d[1], w=d[30]-d[2]
+  let ax=x*d[4]+y*d[5]+z*d[6],bx=u*d[4]+v*d[5]+w*d[6]
+  let ay=x*d[8]+y*d[9]+z*d[10],by=u*d[8]+v*d[9]+w*d[10]
+  let az=x*d[12]+y*d[13]+z*d[14],bz=u*d[12]+v*d[13]+w*d[14]
+  if(max(az,bz)<.172)return -1
+  const near=max(.189,min(az,bz)-.018),r=1.48*d[22]+.0001
+  if(d[3])az=bz=1
+  else if(az<.171){
+    const k=(.171-az)/(bz-az)
+    ax+=(bx-ax)*k;ay+=(by-ay)*k;az=.171
+  }else if(bz<.171){
+    const k=(.171-bz)/(az-bz)
+    bx+=(ax-bx)*k;by+=(ay-by)*k;bz=.171
+  }
+  let mask=0
+  for(let i=40,bit=1,end=i+4*d[32];i<end;i+=4,bit<<=1){
+    if(d[i+3]<=0)continue
+    const a=d[i]-d[0],b=d[i+1]-d[1],c=d[i+2]-d[2]
+    const depth=a*d[12]+b*d[13]+c*d[14]
+    if(depth<near)continue
+    const k=d[3]?1:depth
+    if(!outside(ax,bx,az,bz,a*d[4]+b*d[5]+c*d[6],k,r) &&
+       !outside(ay,by,az,bz,a*d[8]+b*d[9]+c*d[10],k,r))mask|=bit
+  }
+  return mask
 }

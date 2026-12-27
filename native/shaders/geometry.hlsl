@@ -138,8 +138,10 @@ float4 finishSurface(Surface s,bool lounge,bool woodFloor,bool glass,bool cue,ui
         float3 pt=viewSpace(wp);
         opacity=butt.w*smoothstep(.19,.49,pt.z);
         clip(opacity-.002);
-        [loop]for(int j=0;j<int(state.x);j++){
-            if(balls[j].w<=0.)continue;
+        // Only candidate silhouettes can attenuate the shaft. Keep the
+        // same multiplication order, including ties in the depth test.
+        [loop]for(uint m=(uint)impact.y;m;m&=m-1u){
+            int j=firstbitlow(m);
             float3 q=viewSpace(balls[j].xyz);
             if(q.z<=pt.z)continue;
             float k=eye.w>.5?1.:q.z/pt.z;

@@ -33,7 +33,8 @@ static void pose_cue(void){
     double alpha=(1.-aligned*(1.-cubic(.025,.175,rel.y*v-back*h)))*cubic(.0008,.009,1.-dot3(axis,rel));
     put3(gpu_data+24,tip);gpu_data[27]=g->turn?1.f:(float)g->chalk;
     put3(gpu_data+28,add3(tip,mul3(axis,1.47)));gpu_data[31]=(float)alpha;
-    play.draw_cue=alpha>.001;
+    // All later fades multiply this value by a factor in [0,1].
+    play.draw_cue=gpu_data[31]>=.002f;
 }
 static V3 three(const float *p){return v3(p[0],p[1],p[2]);}
 // Intersect the horizontal patch with the bottom of the frustum in world
@@ -86,12 +87,47 @@ static void cue_shadow(D3D12_RECT box){
     draw(SHAFT,&deck->bed);
     CMD(RSSetScissorRects,1,&screen);
 }
+// The butt radius is 16 mm. Bound the whole shaft by its centre
+// segment swept by an 18 mm sphere, including float interpolation error.
+// In homogeneous coordinates the four sides of a projected ball are
+// planes. A segment outside a plane at both ends cannot change opacity.
+static V3 cue_local(const float *position){
+    V3 q=sub3(three(position),lens.eye);
+    return v3(dot3(lens.right,q),dot3(lens.up,q),dot3(lens.forward,q));
+}
+static int cue_outside(double a,double b,double az,double bz,double x,double depth,double r){
+    double lo=x-r,hi=x+r;
+    double p=a*depth,q=b*depth;
+    double low=.018*(depth+fabs(lo)),high=.018*(depth+fabs(hi));
+    return (p<lo*az-low && q<lo*bz-low) || (p>hi*az+high && q>hi*bz+high);
+}
+static int cue_occluders(V3 a,V3 b){
+    const double near=fmin(a.z,b.z)-.018;
+    const double r=gpu_data[22]*1.48+.0001;
+    // The fragment fades completely by z=.19. Trim the axis only
+    // beyond that plane plus the swept radius and a rounding guard.
+    if(lens.ortho)a.z=b.z=1.;
+    else if(a.z<.171)a=add3(a,mul3(sub3(b,a),(.171-a.z)/(b.z-a.z)));
+    else if(b.z<.171)b=add3(b,mul3(sub3(a,b),(.171-b.z)/(a.z-b.z)));
+    unsigned mask=0;
+    for(int i=0;i<(int)gpu_data[32];i++){
+        const float *ball=gpu_data+40+i*4;
+        if(ball[3]<=0.f)continue;
+        V3 p=cue_local(ball);
+        if(p.z<.189 || p.z<near)continue;
+        double z=lens.ortho?1.:p.z;
+        if(!cue_outside(a.x,b.x,a.z,b.z,p.x,z,r) &&
+           !cue_outside(a.y,b.y,a.z,b.z,p.y,z,r))mask|=1u<<i;
+    }
+    return mask;
+}
 static void cue_body(void){
     if(!play.draw_cue)return;
+    V3 a=cue_local(gpu_data+24),b=cue_local(gpu_data+28);
+    if(fmax(a.z,b.z)<.172)return;
     if(cache.track){
         V3 tip=three(gpu_data+24),end=three(gpu_data+28);
-        double u=dot3(sub3(tip,lens.eye),lens.forward),v=dot3(sub3(end,lens.eye),lens.forward);
-        if(u<.172 && v<.172)return;
+        double u=a.z,v=b.z;
         if(v<.172)end=add3(tip,mul3(sub3(end,tip),(u-.172)/(u-v)));
         else if(u<.172)tip=add3(end,mul3(sub3(tip,end),(v-.172)/(v-u)));
         V3 step=mul3(sub3(end,tip),.125);
@@ -103,6 +139,8 @@ static void cue_body(void){
             mark(b);
         }
     }
+    float mask=(float)cue_occluders(a,b);
+    constants(&mask,29,1);
     constants(play.model,0,16);
     draw(CUE,&geometry.cue);
 }

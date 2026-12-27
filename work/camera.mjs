@@ -2,7 +2,45 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Game } from '../app/game.mjs'
 import { resetLens, zoomLimits, zoomMap } from '../app/aim.mjs'
-import { onTable, pick, project, rig, writeCamera } from '../app/engine/camera.mjs'
+import { onTable, pick, project, projection, rig, writeCamera } from '../app/engine/camera.mjs'
+import { cueOccluders } from '../app/engine/cue.mjs'
+
+test('cue fade retains projected neighbours on the tapered shaft, including slot 21',()=>{
+  const d=new Float32Array(304)
+  let seed=4792,checked=0
+  const random=()=>((seed=Math.imul(seed,1664525)+1013904223|0)>>>0)/4294967296
+  for(const top of [false,true]){
+    writeCamera(d,projection([0,0,0],[0,0,1],[0,1,0],.52,16/9,top))
+    d[22]=.028575
+    d[32]=22
+    d.set([-.05,0,.6,1,.05,0,.9,1],24)
+    d.set([0,0,1,.02],40+4*21)
+    d.set([0,0,.4,.02],40)
+    d.set([1,0,1,.02],44)
+    assert.equal(cueOccluders(d),1<<21)
+    d[26]=d[30]=.17
+    assert.equal(cueOccluders(d),-1)
+    d.fill(0,40)
+    for(let i=0;i<16000;i++){
+      const x=random()-.5,y=random()-.5,z=random()*1.9-.35
+      const a=random()*6.283,b=random()*2-1,r=1.47*Math.sqrt(1-b*b)
+      d.set([x,y,z,1,x+r*Math.cos(a),y+r*Math.sin(a),z+1.47*b,1],24)
+      const t=random(),angle=random()*6.283,radius=.016*random()
+      const px=x+(d[28]-x)*t+radius*Math.sin(angle)
+      const py=y+(d[29]-y)*t+radius*Math.cos(angle)
+      const pz=z+(d[30]-z)*t+.016*(random()*2-1)
+      if(pz<.19)continue
+      const q=pz+.01+2*random(),k=top?1:q/pz
+      const slot=i%22,at=40+slot*4
+      d.set([px*k+.04228*Math.cos(a),py*k+.04228*Math.sin(a),q,d[22]],at)
+      const mask=cueOccluders(d)
+      assert(mask>=0 && (mask&(1<<slot)))
+      d[at+3]=0
+      checked++
+    }
+  }
+  assert(checked>20000)
+})
 
 for(const sn of [false,true]) {
   const name=sn?'snooker':'eight ball'

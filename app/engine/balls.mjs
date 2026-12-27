@@ -54,7 +54,7 @@ export function ballData(g,delta,data) {
 export const ballVertex=frameSource+quadSource+`
 flat out int idx;
 flat out vec3 centre;
-flat out ivec2 neighbours;
+flat out int neighbours;
 out vec2 slope;
 void main(){
   idx=gl_InstanceID;
@@ -64,12 +64,11 @@ void main(){
   if(r<.00001 || d<=r || (int(state.z)&(1<<idx))!=0){gl_Position=vec4(2.,2.,2.,1.);return;}
   // Bound the contact-lighting loop once per quad. A surface point is
   // within one radius of the centre, and (sqrt(30)+1)^2 < 42.
-  neighbours=ivec2(int(state.x),0);
+  neighbours=0;
   for(int i=0;i<int(state.x);i++){
     vec3 delta=balls[i].xyz-ball.xyz;
     if(i!=idx && balls[i].w>=.001 && dot(delta,delta)<42.*bed.z*bed.z){
-      neighbours.x=min(i,neighbours.x);
-      neighbours.y=i+1;
+      neighbours|=1<<i;
     }
   }
   vec2 corner=corners[gl_VertexID];
@@ -84,7 +83,7 @@ void main(){
 export const ballShader=frameSource+lighting+`
 flat in int idx;
 flat in vec3 centre;
-flat in ivec2 neighbours;
+flat in int neighbours;
 in vec2 slope;
 uniform sampler2D resin,digits;
 out vec4 pixel;
@@ -155,7 +154,11 @@ void main(){
   float nearest=6.,coverage=0.;
   int reflected=-1;
   vec3 hitNormal=vec3(0.);
-  for (int i=neighbours.x;i<neighbours.y;i++){
+  // Only visit the occupied slots, in the same order as the original
+  // sum. A single bit through slot 21 is an exact power of two in highp.
+  // Its unbiased exponent gives the index even on GLSL ES 3.00.
+  for(int m=neighbours;m!=0;m&=m-1){
+    int i=(floatBitsToInt(float(m&-m))>>23)-127;
     vec3 other=(balls[i].xyz-pos)/bed.z;
     float dist=dot(other,other);
     float cosine=dot(other,n);

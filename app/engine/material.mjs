@@ -61,8 +61,8 @@ float visibility=butt.w;
 vec3 pt=viewSpace(wp);
 visibility*=smoothstep(.19,.49,pt.z);
 if(visibility<.002)discard;
-for(int j=0;j<int(state.x);j++) {
-  if(balls[j].w<=0.)continue;
+for(int m=occluders;m!=0;m&=m-1) {
+  int j=(floatBitsToInt(float(m&-m))>>23)-127;
   vec3 q=viewSpace(balls[j].xyz);
   if(q.z<=pt.z)continue;
   float k=eye.w>.5?1.:q.z/pt.z;
@@ -102,6 +102,9 @@ export function surfaceShader(kind) {
   return symbol+frameSource+vary+`
   uniform sampler2D timber, weave, leather, baked;
   uniform highp sampler2DArray fibre;
+  #ifdef CUE
+    uniform int occluders;
+  #endif
   `+(felt?bedLighting:lighting)+`
   void main(){
     int kind=int(params.x);
