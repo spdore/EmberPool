@@ -45,6 +45,18 @@ static void photograph(int scene,int sn,const wchar_t *tag){
     swprintf(name,COUNT(name),L"work/native/%ls%ls%hs.bmp",tag,sn?L"sn-":L"",cases[scene]);
     capture_screen(name);
 }
+static int record_pacing;
+typedef struct {unsigned phase,age,baked,calls,upload;} Pace;
+static void report_pacing(const char *scene,const Pace *frames,unsigned n,double dt,const double *cpu){
+    const uint64_t *times=cadence_read(n);
+    log_line("cadence %s: frame sim_ms gpu_us cpu_ms phase age baked calls upload",scene);
+    for(unsigned i=0;i<n;i++){
+        const Pace p=frames[i];
+        double gpu=(times[2*i+1]-times[2*i])*1e6/timer_frequency;
+        log_line("step %u %.3f %.3f %.4f %u %u %u %u %u",i,(i+1)*dt*1000.,gpu,cpu[i],p.phase,p.age,p.baked,p.calls,p.upload);
+    }
+    cadence_release();
+}
 static void benchmark(int scene,int sn,int profile,double seconds,unsigned fixed){
     prepare(scene,sn);
     double start=now(),prev=start;
@@ -59,11 +71,23 @@ static void benchmark(int scene,int sn,int profile,double seconds,unsigned fixed
     // builds, regardless of the wall-clock frame rate or boost clocks.
     if(fixed){
         prepare(scene,sn);
+        // Recreate a settled aiming view for the per-frame stroke trace.
+        // A previous benchmark may have left a bare table in the cache.
+        if(record_pacing && (scene==ROLL || scene==SKILL || scene==STADIUM)){
+            cache.age=cache.valid=cache.track=0;
+            memset(cache.pose,0,sizeof cache.pose);
+            for(int i=0;i<4;i++){render_game(0.);finish_screen();}
+        }
         render_game(0.);
         finish_screen();
     }
     drain();
     if(profile)profile_begin();
+    Pace *trace=NULL;
+    if(record_pacing){
+        trace=allocate(sizeof(*trace)*fixed);
+        cadence_begin(fixed);
+    }
     cache.hits=cache.misses=0;
     static double ms[250000];
     start=prev=now();
@@ -74,6 +98,10 @@ static void benchmark(int scene,int sn,int profile,double seconds,unsigned fixed
         if(fixed)act(scene,seconds*(n+1)/fixed,seconds/fixed);
         else act(scene,t-start,limit(t-prev,0.,.1));
         prev=t;
+        if(trace){
+            cadence_stamp();
+            trace[n]=(Pace){play.phase,cache.age,cache.baked_bodies,calls,uploaded_bytes};
+        }
         finish_screen();
         double end=now();
         ms[n++]=1000.*(end-start)-gap;
@@ -89,6 +117,10 @@ static void benchmark(int scene,int sn,int profile,double seconds,unsigned fixed
     }while(n<COUNT(ms) && (fixed?n<fixed:profile?n<PROFILE_FRAMES:gap<seconds*1000.) && poll_window());
     drain();
     double elapsed=now()-start;
+    if(trace){
+        report_pacing(cases[scene],trace,n,seconds/fixed,ms);
+        free(trace);
+    }
     qsort(ms,n,sizeof *ms,compare_time);
     log_line("bench %-4s %-7s %6.1f fps | %u in %.4fs | ms p50 %.3f p95 %.3f p99 %.3f | >1ms %.2f%% | best1s %u | reuse %u/%u",
         sn?"sn":"pool",cases[scene],n/elapsed,n,elapsed,ms[n/2],ms[95*n/100],ms[99*n/100],over*100./n,best,cache.hits,n);
@@ -116,6 +148,8 @@ static void tests(LPWSTR args,double start){
     double length=duration?limit(wcstod(duration+10,NULL),.25,90.):3.3;
     const wchar_t *trace=wcsstr(args,L"--frames=");
     unsigned fixed=trace?wcstoul(trace+9,NULL,10):0;
+    record_pacing=wcsstr(args,L"--cadence")!=NULL;
+    if(record_pacing && (!bench || !fixed || fixed>16384 || profile))fatal("Use --cadence with --bench and 1..16384 fixed frames");
     if(trace && (!fixed || fixed>250000 || length/fixed>.1 || (profile && fixed!=PROFILE_FRAMES)))
         fatal("Invalid frame count or fixed interval");
     if(trace)log_line("Fixed trace: %u frames, %.6f seconds of game time",fixed,length);

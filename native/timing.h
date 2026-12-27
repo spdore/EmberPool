@@ -24,6 +24,41 @@ static inline void profile_stamp(void){
     CMD(EndQuery,probe.heap,D3D12_QUERY_TYPE_TIMESTAMP,probe.count);
     probe.count++;
 }
+// For fixed traces only. Time whole GPU frames around discontinuities like
+// a stroke, resize or a new view, without a CPU/GPU roundtrip per sample.
+static struct {
+    ID3D12QueryHeap *heap;
+    Resource *data;
+    int active;
+    unsigned next;
+} cadence;
+static void cadence_begin(unsigned frames){
+    D3D12_QUERY_HEAP_DESC d={.Type=D3D12_QUERY_HEAP_TYPE_TIMESTAMP,.Count=frames*2};
+    VERIFY(DEV(CreateQueryHeap,&d,IID_CREATE(ID3D12QueryHeap,cadence.heap)));
+    cadence.data=bytes((size_t)d.Count*8,D3D12_HEAP_TYPE_READBACK,COPY_IN);
+    cadence.next=0;
+    cadence.active=1;
+}
+static inline void cadence_stamp(void){
+    if(__builtin_expect(!cadence.active,1))return;
+    CMD(EndQuery,cadence.heap,D3D12_QUERY_TYPE_TIMESTAMP,cadence.next);
+    cadence.next++;
+}
+static const uint64_t *cadence_read(unsigned frames){
+    cadence.active=0;
+    if(cadence.next!=frames*2)fatal("Incomplete frame trace");
+    begin_commands();
+    CMD(ResolveQueryData,cadence.heap,D3D12_QUERY_TYPE_TIMESTAMP,0,cadence.next,cadence.data,0);
+    wait_ticket(submit());
+    const uint64_t *times=NULL;
+    VERIFY(INV(cadence.data,Map,0,NULL,(void**)&times));
+    return times;
+}
+static void cadence_release(void){
+    D3D12_RANGE empty={0,0};
+    INV(cadence.data,Unmap,0,&empty);
+    RELEASE(cadence.heap);RELEASE(cadence.data);
+}
 static void profile_end(void) {
     probe.enabled=0;
     int stride=detailed?MARKERS:BASE_MARKERS;

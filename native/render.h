@@ -84,6 +84,7 @@ static void static_scene(void){
 }
 static void draw_match(void){
     begin_commands();
+    cadence_stamp();
     if(history.active)cache.track=0;
     else prepare_tiles(play.phase==AIMING);
     D3D12_RECT shadow=shadow_bounds();
