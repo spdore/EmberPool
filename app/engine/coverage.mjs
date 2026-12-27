@@ -220,6 +220,13 @@ export function coverage(width,height,tile=96) {
       }
     }
   }
+  function box(x,y,right,top){
+    loX=x
+    loY=y
+    hiX=right
+    hiY=top
+    mark()
+  }
   function all(){rectangle(0,0,nx,ny)}
   function effect([x,z,id,t]){
     reset()
@@ -273,5 +280,5 @@ export function coverage(width,height,tile=96) {
     regions(append,union)
     return count/4
   }
-  return {start,locate,balls,shaft,shade,guides,effect,all,regions,spans,pack}
+  return {start,locate,balls,shaft,shade,guides,effect,box,all,regions,spans,pack}
 }

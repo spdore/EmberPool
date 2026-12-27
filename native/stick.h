@@ -106,20 +106,48 @@ static void cue_body(void){
     constants(play.model,0,16);
     draw(CUE,&geometry.cue);
 }
+// Bound the close-up in the same units as overlay() in details.hlsl.
+// The 4-unit shaft leans left, dust never travels above the block, and
+// all three share its slide. Allow for rotation, then round outwards.
+static int chalk_depth(const float *info){
+    double u=.5*info[0]*gpu_w,v=.5*info[1]*gpu_h,m=1.-info[3];
+    double x=.20*gpu_w-u*2.5*m,y=.41*gpu_h-v*1.85*m;
+    // Only the shaft extends below the dust. In that region its centre
+    // follows x=y*tan(tilt), with a half-width of radius/cos(tilt).
+    const double band[][3]={
+        {-3.80,-2.31,-1.12},{-2.96,-2.06,-.74},
+        {-2.12,-1.55,-.34},{-1.26,-1.45,.98+.36*m}
+    };
+    D3D12_RECT rect[4];
+    unsigned n=0;
+    int bottom=(int)clampd(floor(y+v*band[0][0]-2),0,gpu_h);
+    for(unsigned i=0;i<4;i++){
+        int top=(int)clampd(i==3?ceil(y+v*(.98+.68*m)+2):floor(y+v*band[i+1][0]),0,gpu_h);
+        int left=(int)clampd(floor(x+u*band[i][1]-2),0,gpu_w);
+        int right=(int)clampd(ceil(x+u*band[i][2]+2),0,gpu_w);
+        if(left<right && bottom<top){
+            rect[n++]=(D3D12_RECT){left,gpu_h-top,right,gpu_h-bottom};
+            mark((Region){left,bottom,right,top});
+        }
+        bottom=top;
+    }
+    if(!n)return 0;
+    CMD(ClearDepthStencilView,descriptor(&dsvs,depth_target),D3D12_CLEAR_FLAG_DEPTH,1.f,0,n,rect);
+    cache.depth_dirty=1;
+    return 1;
+}
 static void chalk_overlay(void){
     double t=play.time-play.last_chalk;
     if(t>=1.2||play.phase!=AIMING)return;
     float k=(float)fmin(screen_w/7.8,screen_h/5.2);
     float info[]={2.f*k/screen_w,2.f*k/screen_h,t,ease(t/.19)*(1.-ease((t-.925)/.275))};
-    cache.depth_dirty=1;
-    CMD(ClearDepthStencilView,descriptor(&dsvs,depth_target),D3D12_CLEAR_FLAG_DEPTH,1.f,0,0,NULL);
+    if(!chalk_depth(info))return;
     constants(info,20,4);
     float block=0;
     constants(&block,28,1);draw(RUB,&geometry.tip);
     block=1;
     constants(&block,28,1);draw(RUB,&geometry.chalk);
     quads(DUST,96);
-    mark_all();
 }
 static void skill_flash(void){
     Match *g=&play.game;

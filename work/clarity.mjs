@@ -1,10 +1,45 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { frameSize, filterTexture } from '../app/clarity.mjs'
+import { chalkBounds } from '../app/chalk.mjs'
 import { background, coverage } from '../app/engine/retained.mjs'
 import { underlay } from '../app/engine/underlay.mjs'
 import { frameFloats } from '../app/engine/gpu.mjs'
 import { projection, writeCamera } from '../app/engine/camera.mjs'
+
+test('chalk depth contains the rotated tip, block and all visible dust throughout the slide',()=>{
+  const {min,max,sin,cos}=Math
+  const ease=x=>{x=min(1,max(0,x));return x*x*(3-2*x)}
+  for(const [width,height,w,h] of [[2560,1440,5120,2880],[1197,723,2992,1808],[3440,1440,3440,1440],[800,900,1600,1800]]){
+    const unit=min(width*.108,height*.18),u=unit*w/width,v=unit*h/height
+    for(let j=0;j<=240;j++){
+      const t=j/200,k=ease(t/.19)*(1-ease((t-.925)/.275))
+      const [l,b,r,a]=chalkBounds(k,width,height,w,h)
+      const angle=.49+.055*sin(t*4),c=cos(angle),s=sin(angle)
+      function inside(x,y,margin=0){
+        const px=.2*w+u*(c*x+s*y-2.5*(1-k))
+        const py=.41*h+v*(c*y-s*x-1.85*(1-k))
+        if(px+u*margin<0||py+v*margin<0||px-u*margin>=w||py-v*margin>=h)return
+        assert(l<=max(0,px-u*margin)&&b<=max(0,py-v*margin))
+        assert(r>=min(w,px+u*margin)&&a>=min(h,py+v*margin))
+      }
+      for(const x of [-.193,.193])for(const y of [-4,.002])inside(x,y)
+      const f=t*21.991149
+      inside(.109*sin(f),-.048+.044*sin(f)**2+.68*(1-k),.77)
+      for(let i=0;i<96;i++){
+        const p=t-.185-(i%32)*.022
+        if(p<=0||p>=.39)continue
+        const q=p*2.56
+        inside(sin(i*51)*(.12+q*.55)-q*.24,.05-q*q*.85+q*sin(i*8)*.2,.01)
+      }
+    }
+  }
+  const mask=coverage(5120,2880,64)
+  mask.box(...chalkBounds(1,2560,1440,5120,2880))
+  let pixels=0
+  mask.regions((x,y,r,t)=>pixels+=(r-x)*(t-y))
+  assert(pixels>0 && pixels<5120*2880*.22)
+})
 
 test('partial resolve includes old and new tiles, then forgets the old footprint',()=>{
   const view=new Float32Array(40)

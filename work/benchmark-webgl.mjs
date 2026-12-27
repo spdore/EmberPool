@@ -19,7 +19,7 @@ const actions=(env.GAME_ACTIONS||'aim,orbit,bar,far,close,map,roll,watch,still')
 assert([width,height,frames,fixedFrames].every(n=>Number.isInteger(n)&&n>0))
 assert(Number.isInteger(rounds) && rounds>=2 && rounds%2===0,'Use an even number of pairs')
 assert(modes.every(m=>['eight','sn','skill'].includes(m)))
-assert(actions.every(a=>['aim','orbit','bar','far','close','map','roll','watch','still','gallery','masse','steady','low'].includes(a)))
+assert(actions.every(a=>['aim','orbit','bar','far','close','map','roll','watch','still','gallery','masse','steady','low','chalk'].includes(a)))
 
 async function bundle(rev){
   const result=await build({
@@ -44,7 +44,7 @@ function sample({mode,action,count,offset,capture=false}){
   window.game().start(mode)
   if(window.game().s.phase==='hand')document.querySelector('#ready').click()
   const {g,s,render}=window.game()
-  const locked=action==='steady'||action==='low'
+  const locked=action==='steady'||action==='low'||action==='chalk'
   const supportsLock='lockAim' in s
   Object.assign(s,{time:30,aim:0,guide:true,paths:false,holdView:false})
   if(locked)Object.assign(s,{lockAim:true,anchorYaw:0,orbit:0})
@@ -71,6 +71,7 @@ function sample({mode,action,count,offset,capture=false}){
   function step(i){
     s.snap=true
     s.time+=1/60
+    if(action==='chalk')s.chalkAt=s.time-((i%76+76)%76)/60
     if(action==='orbit')s.orbit=.68*Math.sin(i*.38)
     if(action==='gallery')s.orbit=i*2*Math.PI/count
     if(action==='bar'||action==='far'||action==='close')s.orbit=.22*Math.sin(i*.68)
@@ -179,7 +180,7 @@ try{
   console.log(reference,settings)
   mkdirSync('work/reports',{recursive:true})
   for(const mode of modes)for(const action of actions){
-    const count=['map','roll','still','steady','low'].includes(action)?fixedFrames:frames
+    const count=['map','roll','still','steady','low','chalk'].includes(action)?fixedFrames:frames
     const before=[],after=[]
     for(let i=0;i<rounds;i++){
       const params={mode,action,count,offset:i*count}
@@ -192,7 +193,7 @@ try{
     const row={mode,action,count,baseMs,currentMs,percent,before,after}
     report.rows.push(row)
     if(env.BENCH_VERIFY==='1'){
-      const params={mode,action,count:action==='roll'?57:action==='gallery'?13:6,offset:action==='gallery'?4:0}
+      const params={mode,action,count:action==='roll'?57:action==='gallery'?13:action==='chalk'?32:6,offset:action==='gallery'?4:0}
       row.pixels=error(await original.grab(params),await current.grab(params))
       console.log('  RGB',row.pixels)
       if(row.pixels.changed)process.exitCode=2

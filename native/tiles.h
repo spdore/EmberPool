@@ -355,8 +355,8 @@ static void room_or_cache(void){
         refresh_balls();
         upload_frame();
         restore_tiles();
-        // Chalk clears all depth. Restore the stationary sphere depths
-        // once, using the already restored bare-table depth as the test.
+        // Chalk clears just the close-up. Restore only the intersecting
+        // spheres using the bare-table depth and the mask in state.z.
         if(cache.baked_bodies && cache.saved && cache.depth_dirty)
             quads(BALL,(int)gpu_data[32]);
         cache.hits++;

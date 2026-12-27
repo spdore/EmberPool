@@ -295,10 +295,8 @@ export function render(g,s,delta){
     stamp('paths',paths.top)
     damaged?.guides(paths.top)
   }
-  if(chalking){
-    rubTip(s.time-s.chalkAt,viewport.width,viewport.height)
+  if(chalking && rubTip(s.time-s.chalkAt,viewport.width,viewport.height,frame.pixels,damaged)){
     frame.base.invalidateDepth()
-    damaged?.all()
   }
   frame.finish()
   return true

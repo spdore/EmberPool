@@ -102,6 +102,17 @@ void main(){
   pos.xy+=st*.007*(1.-f);
   gl_Position=p>0. && p<.39?overlay(pos):vec4(2.,2.,2.,1.);
 }`
+// Conservative screen bounds for the tilted shaft, powder and chalk.
+// Compute in HDR sample coordinates, independently of CSS scale and DPR.
+export function chalkBounds(k,width,height,w,h){
+  const unit=Math.min(width*.108,height*.18)
+  const u=unit*w/width,v=unit*h/height,m=1-k
+  const x=Math.max(0,Math.floor(.2*w-u*(2.31+2.5*m)-2))
+  const y=Math.max(0,Math.floor(.41*h-v*(3.8+1.85*m)-2))
+  const right=Math.min(w,Math.ceil(.2*w+u*(.98-2.14*m)+2))
+  const top=Math.min(h,Math.ceil(.41*h+v*(.98-1.17*m)+2))
+  return [x,y,right,top]
+}
 export function chalkAction(gl,gpu) {
   const meshes=chalkMeshes()
   const cue=geometry(gl,meshes.cue),block=geometry(gl,meshes.block)
@@ -109,14 +120,20 @@ export function chalkAction(gl,gpu) {
   const bits=link(gl,program(gl,'粉尘',dust,'in vec2 st;out vec4 pixel;void main(){pixel=vec4(.39,.66,1.,1.-dot(st,st));}'))
   const shape=gl.getUniformLocation(prop,'block')
   const time=gl.getUniformLocation(prop,'sizeTime'),time2=gl.getUniformLocation(bits,'sizeTime')
-  return function draw(t,width,height) {
+  return function draw(t,width,height,pixels,damage) {
     if(t<0 || t>1.2)return
     const unit=Math.min(width*.108,height*.18)
     const ease=x=>{x=Math.min(1,Math.max(0,x));return x*x*(3-2*x)}
     const k=ease(t/.19)*(1-ease((t-.925)/.275))
+    const [x,y,right,top]=chalkBounds(k,width,height,...pixels)
+    if(x>=right||y>=top)return false
+    damage?.box(x,y,right,top)
     gl.depthMask(true)
     gl.enable(gl.DEPTH_TEST)
+    gl.enable(gl.SCISSOR_TEST)
+    gl.scissor(x,y,right-x,top-y)
     gl.clear(gl.DEPTH_BUFFER_BIT)
+    gl.disable(gl.SCISSOR_TEST)
     gl.disable(gl.BLEND)
     gl.disable(gl.CULL_FACE)
     gpu.use(prop)
@@ -130,6 +147,7 @@ export function chalkAction(gl,gpu) {
     gpu.use(bits)
     gl.uniform4f(time2,2*unit/width,2*unit/height,t,k)
     gpu.quad(bits,96)
+    return true
   }
 }
 export {vertex as chalkVertex,fragment as chalkFragment,dust as dustVertex}
