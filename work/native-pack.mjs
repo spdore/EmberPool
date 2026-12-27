@@ -12,7 +12,7 @@ function columns(dst,src,offset,n,stride) {
     dst[offset+c*n+i]=src[offset+i*stride+c]
 }
 // Delta coding is modulo 65536, including PCM transitions through ±32768.
-function differences(dst,src,offset,n,stride=2) {
+export function differences(dst,src,offset,n,stride=2) {
   let last=0
   for(let i=0;i<n;i++){
     const v=src.readUInt16LE(offset+i*stride)

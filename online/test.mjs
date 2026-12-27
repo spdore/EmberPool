@@ -68,6 +68,7 @@ const wait = (p, s) => p.waitForSelector('body[data-stage="' + s + '"]', { timeo
 try {
   const [a, b] = [await open(), await open()]
   console.log('loaded')
+  assert.equal(await a.evaluate(() => performance.getEntriesByType('resource').some(e=>/impacts\.bin|\.mp3/.test(e.name))),false)
   await a.waitForTimeout(700)
   await a.screenshot({ path: 'online/menu.jpg' })
   for (const factor of [1, 1.25, 1.5, 2]) {
@@ -80,6 +81,7 @@ try {
   await a.click('#solo')
   await a.click('#eight')
   await wait(a, 'aim')
+  await a.waitForFunction(() => performance.getEntriesByType('resource').some(e=>e.name.includes('impacts.bin') && e.decodedBodySize>0))
   for (const width of [800, 960, 1100, 1280, 1920]) {
     await a.setViewportSize({ width, height: Math.round((width * 9) / 16) })
     const [offset, gap] = await a.evaluate(() => {

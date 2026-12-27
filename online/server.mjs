@@ -14,24 +14,52 @@ const types = {
   glb: 'model/gltf-binary',
   ico: 'image/x-icon',
   mp3: 'audio/mpeg',
+  bin: 'application/octet-stream',
+}
+// Only use prebuilt representations. Serving a room must never consume the
+// CPU time of compressing a script or PCM bank in a request handler.
+function encodingFor(header=''){
+  const accepted=new Map()
+  for(const token of header.toLowerCase().split(',')){
+    const [name,...options]=token.trim().split(';')
+    const quality=options.find(option=>/^\s*q\s*=/.test(option))
+    accepted.set(name.trim(),quality?Number(quality.split('=')[1]):1)
+  }
+  const q=name=>accepted.get(name)??accepted.get('*')??0
+  const br=q('br'),gzip=q('gzip')
+  if(accepted.has('identity') && q('identity')>Math.max(br,gzip))return ''
+  return br>0 && br>=gzip?'br':gzip>0?'gzip':''
 }
 const server = createServer((req, res) => {
   const file = req.url.split('?')[0].replace(/^\/$/, '/index.html')
-  const path = 'public' + file
-  const stat =
-    /^\/(index\.html|style\.css|bundle\.js|opponent\.js|music\/(george|brunch|docks)\.mp3|assets\/[\w-]+\.(png|jpg|ico|glb))$/.test(
+  let path = 'public' + file
+  let stat =
+    /^\/(index\.html|style\.css|bundle\.js|opponent\.js|impacts\.bin|music\/(george|brunch|docks)\.mp3|assets\/[\w-]+\.(png|jpg|ico|glb))$/.test(
       file,
     ) && statSync(path, { throwIfNoEntry: false })
   if (!stat) {
     res.writeHead(404).end()
     return
   }
-  const etag = '"' + stat.size + '-' + stat.mtimeMs + '"'
+  let coding=''
+  if(/\.(js|css|html|bin)$/.test(file)){
+    res.setHeader('Vary','Accept-Encoding')
+    const chosen=encodingFor(req.headers['accept-encoding'])
+    if(chosen){
+      const target=path+(chosen==='br'?'.br':'.gz')
+      const encoded=statSync(target,{throwIfNoEntry:false})
+      if(encoded && encoded.mtimeMs>=stat.mtimeMs){
+        coding=chosen;path=target;stat=encoded
+        res.setHeader('Content-Encoding',coding)
+      }
+    }
+  }
+  const etag = '"' + coding + '-' + stat.size + '-' + stat.mtimeMs + '"'
   res.setHeader(
     'Cache-Control',
     file.startsWith('/music/')
       ? 'public,max-age=604800'
-      : file.startsWith('/assets/')
+      : file.startsWith('/assets/') || file==='/impacts.bin'
         ? 'public,max-age=86400'
         : 'no-cache',
   )
@@ -41,7 +69,7 @@ const server = createServer((req, res) => {
   const start = range ? Number(range[1]) : 0
   const end = range && range[2] ? Math.min(Number(range[2]), stat.size - 1) : stat.size - 1
   if (start > end) return res.writeHead(416, { 'Content-Range': 'bytes */' + stat.size }).end()
-  res.setHeader('Accept-Ranges', 'bytes')
+  if(file.endsWith('.mp3'))res.setHeader('Accept-Ranges', 'bytes')
   if (range) res.setHeader('Content-Range', 'bytes ' + start + '-' + end + '/' + stat.size)
   res.writeHead(range ? 206 : 200, {
     'Content-Type': types[file.split('.').pop()],

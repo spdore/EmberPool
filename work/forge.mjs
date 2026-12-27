@@ -9,6 +9,7 @@ import { bounds } from '../app/engine/bounds.mjs'
 import { table } from '../app/game.mjs'
 import { sessions, arrange } from '../app/sessions.mjs'
 import { packNative } from './native-pack.mjs'
+import { packedImage } from './archived-png.mjs'
 
 const out='work/native'
 fs.mkdirSync(out,{recursive:true})
@@ -87,9 +88,10 @@ for(const sn of [0,1]){
 const shaders=fs.readFileSync(out+'/entries.txt','ascii').trim().split(/\s+/).map(n=>n+'.cso').sort()
 if(!shaders.length)throw Error('Compile native shaders first')
 for(const name of shaders)add(name.slice(0,-4),fs.readFileSync(out+'/shaders/'+name))
-for(const name of ['numbers','artwork','labels','scratches'])add(name,fs.readFileSync(out+'/art/'+name+'.png'))
+const imageCache='work/native/png-cache'
+for(const name of ['numbers','artwork','labels','scratches'])add(name,packedImage(out+'/art/'+name+'.png',imageCache))
 for(const name of ['indirect','crest','gauge','score','button','angle','eight','reds','choice0','choice1','spinrim','strike'])
-  add(name,fs.readFileSync('app/assets/'+name+'.png'))
+  add(name,packedImage('app/assets/'+name+'.png',imageCache))
 
 const data=packNative(entries,layouts)
 if(process.env.CHECK_PACK){

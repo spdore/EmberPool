@@ -1,4 +1,5 @@
 import { setupMusic } from './music.mjs'
+import { loadImpacts } from './impact-bank.mjs'
 import { cards,available } from './skills.mjs'
 import { lobby } from './rooms.mjs'
 import { Game, dt, clamp, angle } from './game.mjs'
@@ -77,19 +78,12 @@ function audio() {
   rev.connect(wet).connect(volume)
   fx = { rev }
   if (typeof IMPACTS !== 'undefined') {
-    for (const [name, encoded] of Object.entries(IMPACTS)) {
-      const raw = Uint8Array.from(atob(encoded), (c) => c.charCodeAt(0))
-      const pcm = new Int16Array(raw.buffer)
-      const sample = ac.createBuffer(1, pcm.length, 48000)
-      sample.copyToChannel(
-        Float32Array.from(pcm, (x) => x / 32768),
-        0,
-      )
-      fx[name] = sample
-    }
-    // The recordings already contain natural room reflections.
-    wet.gain.value = 0.018
-    return
+    // Never stall the first frame or first input on the optional sample bank.
+    // Synthesis below also covers offline use and slow connections.
+    loadImpacts(IMPACTS,ac).then(samples=>{
+      Object.assign(fx,samples)
+      wet.gain.setTargetAtTime(.018,ac.currentTime,.025)
+    }).catch(()=>{})
   }
   for (let [key, fs, dur, noise] of [
     ['hit', [900, 1840, 3260, 4420], 0.085, 0.27],
