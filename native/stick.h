@@ -121,7 +121,14 @@ static int cue_occluders(V3 a,V3 b){
     }
     return mask;
 }
-static void cue_body(void){
+static struct {
+    float occluders,flash[4],chalk[4];
+    D3D12_RECT rects[4];
+    unsigned clear;
+    int cue,pulse;
+} effects;
+static void plan_cue(void){
+    effects.cue=0;
     if(!play.draw_cue)return;
     V3 a=cue_local(gpu_data+24),b=cue_local(gpu_data+28);
     if(fmax(a.z,b.z)<.172)return;
@@ -139,8 +146,12 @@ static void cue_body(void){
             mark(b);
         }
     }
-    float mask=(float)cue_occluders(a,b);
-    constants(&mask,29,1);
+    effects.cue=1;
+    effects.occluders=(float)cue_occluders(a,b);
+}
+static void cue_body(void){
+    if(!effects.cue)return;
+    constants(&effects.occluders,29,1);
     constants(play.model,0,16);
     draw(CUE,&geometry.cue);
 }
@@ -156,7 +167,6 @@ static int chalk_depth(const float *info){
         {-3.80,-2.31,-1.12},{-2.96,-2.06,-.74},
         {-2.12,-1.55,-.34},{-1.26,-1.45,.98+.36*m}
     };
-    D3D12_RECT rect[4];
     unsigned n=0;
     int bottom=(int)clampd(floor(y+v*band[0][0]-2),0,gpu_h);
     for(unsigned i=0;i<4;i++){
@@ -164,30 +174,35 @@ static int chalk_depth(const float *info){
         int left=(int)clampd(floor(x+u*band[i][1]-2),0,gpu_w);
         int right=(int)clampd(ceil(x+u*band[i][2]+2),0,gpu_w);
         if(left<right && bottom<top){
-            rect[n++]=(D3D12_RECT){left,gpu_h-top,right,gpu_h-bottom};
+            effects.rects[n++]=(D3D12_RECT){left,gpu_h-top,right,gpu_h-bottom};
             mark((Region){left,bottom,right,top});
         }
         bottom=top;
     }
-    if(!n)return 0;
-    CMD(ClearDepthStencilView,descriptor(&dsvs,depth_target),D3D12_CLEAR_FLAG_DEPTH,1.f,0,n,rect);
-    cache.depth_dirty=1;
-    return 1;
+    return n;
 }
-static void chalk_overlay(void){
+static void plan_chalk(void){
+    effects.clear=0;
     double t=play.time-play.last_chalk;
     if(t>=1.2||play.phase!=AIMING)return;
     float k=(float)fmin(screen_w/7.8,screen_h/5.2);
     float info[]={2.f*k/screen_w,2.f*k/screen_h,t,ease(t/.19)*(1.-ease((t-.925)/.275))};
-    if(!chalk_depth(info))return;
-    constants(info,20,4);
+    memcpy(effects.chalk,info,sizeof info);
+    effects.clear=chalk_depth(info);
+}
+static void chalk_overlay(void){
+    if(!effects.clear)return;
+    CMD(ClearDepthStencilView,descriptor(&dsvs,depth_target),D3D12_CLEAR_FLAG_DEPTH,1.f,0,effects.clear,effects.rects);
+    cache.depth_dirty=1;
+    constants(effects.chalk,20,4);
     float block=0;
     constants(&block,28,1);draw(RUB,&geometry.tip);
     block=1;
     constants(&block,28,1);draw(RUB,&geometry.chalk);
     quads(DUST,96);
 }
-static void skill_flash(void){
+static void plan_flash(void){
+    effects.pulse=0;
     Match *g=&play.game;
     Shot *s=&g->shot;
     int ready=play.phase==AIMING&&play.stick.skill;
@@ -198,10 +213,15 @@ static void skill_flash(void){
     double x=ready?g->pos.x[0]:s->centre.x,z=ready?g->pos.z[0]:s->centre.z;
     if(!ready && id==3 && !g->off[s->hit]){x=g->pos.x[s->hit];z=g->pos.z[s->hit];}
     float param[]={x,z,id,progress};
-    constants(param,24,4);
-    quads(PULSE,1);
+    effects.pulse=1;
+    memcpy(effects.flash,param,sizeof param);
     Region b=no_region();
     include_flat(&b,x,.0011,z,ready?g->t.r*1.85:id==1?.38:id==3?.26:.185);
     mark(b);
+}
+static void skill_flash(void){
+    if(!effects.pulse)return;
+    constants(effects.flash,24,4);
+    quads(PULSE,1);
 }
 #endif

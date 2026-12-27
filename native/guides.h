@@ -64,7 +64,7 @@ static void sight_lines(Lines *a,Lines *top){
         if(d>r)segment(top,x+r*dx,z+r*dz,x+d*dx,z+d*dz,r,.0036,.95,legal(g,g->number[hit],on_ball(g))?1:3);
     }
 }
-static void strips(Lines a,enum Pass pass){
+static void mark_strips(Lines a){
     if(!a.n)return;
     if(cache.track){
         if(a.n>512)mark_all();
@@ -86,18 +86,30 @@ static void strips(Lines a,enum Pass pass){
             }
         }
     }
-    draw_dynamic(pass,a.p,a.n);
+}
+// The sparse snapshot needs the footprint before the first dynamic draw.
+// Run the aiming simulation exactly once and keep its original draw order.
+static struct {
+    Strip segments[260],last;
+    Lines main,top,path;
+} guides;
+static void plan_guides(void){
+    guides.main=(Lines){.p=guides.segments};
+    guides.top=(Lines){.p=&guides.last};
+    guides.path=(Lines){0};
+    if(play.phase!=PLACING && play.phase!=AIMING)return;
+    sight_lines(&guides.main,&guides.top);
+    if(play.phase==AIMING && play.paths)guides.path=sim.published;
+    if(cache.track){
+        mark_strips(guides.main);mark_strips(guides.path);mark_strips(guides.top);
+    }
 }
 static void draw_guides(void){
-    if(play.phase!=PLACING && play.phase!=AIMING)return;
-    Strip main_p[260],last;
-    Lines a={.p=main_p},b={.p=&last};
-    sight_lines(&a,&b);
-    strips(a,PATH);
-    if(play.phase==AIMING && play.paths)strips(sim.published,PATH);
-    if(b.n){
+    draw_dynamic(PATH,guides.main.p,guides.main.n);
+    draw_dynamic(PATH,guides.path.p,guides.path.n);
+    if(guides.top.n){
         target(color_target,-1,gpu_w,gpu_h,0);
-        strips(b,TOP_PATH);
+        draw_dynamic(TOP_PATH,guides.top.p,guides.top.n);
         target(color_target,depth_target,gpu_w,gpu_h,0);
     }
 }

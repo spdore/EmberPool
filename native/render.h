@@ -83,6 +83,9 @@ static void static_scene(void){
     shade_rate(0);
     profile_stamp();
 }
+static void plan_layers(void){
+    plan_flash();plan_guides();plan_cue();plan_chalk();
+}
 static void draw_match(void){
     begin_commands();
     cadence_stamp();
@@ -91,6 +94,7 @@ static void draw_match(void){
     D3D12_RECT shadow=shadow_bounds();
     if(history.active){upload_frame();static_scene();cache.misses++;}
     else room_or_cache();
+    plan_layers();
     cue_shadow(shadow);
     if(!cache.track||!cache.baked_bodies)quads(BALL,(int)gpu_data[32]);
     quads(CONTACT,(int)gpu_data[32]);
