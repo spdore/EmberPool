@@ -11,6 +11,7 @@ import { sessions, arrange } from '../app/sessions.mjs'
 import { packNative } from './native-pack.mjs'
 import { textureFile } from './raster-cache.mjs'
 import { packedGeometry } from '../app/engine/vertices.mjs'
+import { finishBook } from './finish-pack.mjs'
 
 const out='work/native'
 fs.mkdirSync(out,{recursive:true})
@@ -51,9 +52,11 @@ fs.writeFileSync(out+'/setlist.h','static const wchar_t *const setlist[]={'+name
 for(const [key,pcm] of Object.entries(JSON.parse(fs.readFileSync('online/impacts.json','utf8'))))
   add('fx-'+key,Buffer.from(pcm,'base64'),2)
 let originalBytes=0,packedBytes=0
+const finishes=finishBook()
 function mesh(name,m,instances=1,kind='full') {
   const geometry=m.finish()
-  const {data,indices,count,stride}=packedGeometry(geometry,kind)
+  const packed=packedGeometry(geometry,kind)
+  const {data,indices,count,stride}=kind==='solid'?finishes.index(packed):packed
   originalBytes+=geometry.data.byteLength
   packedBytes+=data.byteLength
   const n=m.records?.length||0
@@ -91,7 +94,8 @@ for(const sn of [0,1]){
   mesh('signs'+sn,deck.signs)
   stamps('deckShades'+sn,deck.shades)
 }
-console.log('Vertex streams:',originalBytes,'->',packedBytes,'bytes')
+add('finishes',finishes.bytes())
+console.log('Vertex streams:',originalBytes,'->',packedBytes,'bytes +',finishes.bytes().length/8,'finishes')
 const shaders=fs.readFileSync(out+'/entries.txt','ascii').trim().split(/\s+/).map(n=>n+'.cso').sort()
 if(!shaders.length)throw Error('Compile native shaders first')
 for(const name of shaders)add(name.slice(0,-4),fs.readFileSync(out+'/shaders/'+name))

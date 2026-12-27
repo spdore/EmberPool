@@ -33,15 +33,13 @@ struct ModelVertex {
     float3 p:POSITION;
     float4 n:NORMAL;
 };
-struct SolidVertex {
-    float3 p:POSITION;
-    float4 n:NORMAL;
-    float4 color:COLOR0;
-    uint4 surface:TEXCOORD1;
-};
-Surface solidSurface(SolidVertex v){
+struct Finish { float4 color;uint4 params; };
+cbuffer Paint : register(b2) { Finish finishes[64]; };
+Surface solidSurface(ModelVertex v){
+    uint index=(uint)round(v.n.w*32767.);
     Vertex full;
-    full.p=v.p;full.n=v.n;full.color=v.color;full.surface=v.surface;full.uv=0.;
+    full.p=v.p;full.n=v.n;full.uv=0.;
+    full.color=finishes[index].color;full.surface=finishes[index].params;
     return localSurface(full);
 }
 Surface vs_inst(ModelVertex v,Instance o){
@@ -55,7 +53,7 @@ Surface vs_inst(ModelVertex v,Instance o){
 }
 float4 vs_depth(ModelVertex v,Instance o):SV_Position {float3 n=v.n.xyz;return project(place(v.p,n,o));}
 Surface vs_fixed(Vertex v){return localSurface(v);}
-Surface vs_quarter(SolidVertex v,uint i:SV_InstanceID){
+Surface vs_quarter(ModelVertex v,uint i:SV_InstanceID){
     Surface s=solidSurface(v);
     float2 sign2=float2(1.-float((i&1)*2),1.-float(i&2));
     s.wp.xz*=sign2;
@@ -63,7 +61,7 @@ Surface vs_quarter(SolidVertex v,uint i:SV_InstanceID){
     s.pos=project(s.wp);
     return s;
 }
-Surface vs_cue(SolidVertex v){
+Surface vs_cue(ModelVertex v){
     Surface s=solidSurface(v);
     s.wp=mul(model,float4(v.p,1)).xyz;
     s.n=mul((float3x3)model,v.n.xyz);

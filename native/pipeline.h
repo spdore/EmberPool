@@ -22,7 +22,7 @@ typedef struct {
 } PipelineJob;
 typedef struct {
     PipelineJob recipe[PASS_COUNT];
-    D3D12_INPUT_ELEMENT_DESC model[6],solid[4];
+    D3D12_INPUT_ELEMENT_DESC model[6];
     unsigned count;
     LONG next;
 } PipelineBatch;
@@ -61,14 +61,7 @@ static void make_pipe(PipelineBatch *batch,enum Pass id,const char *vert,const c
         memcpy(batch->model+2,mesh+5,4*sizeof *mesh);
         d.InputLayout=(D3D12_INPUT_LAYOUT_DESC){batch->model,6};
     }
-    if(layout==SOLID){
-        // Procedural coordinates. Pigment and finish follow the normal.
-        memcpy(batch->solid,mesh,2*sizeof *mesh);
-        memcpy(batch->solid+2,mesh+3,2*sizeof *mesh);
-        batch->solid[2].AlignedByteOffset=20;
-        batch->solid[3].AlignedByteOffset=24;
-        d.InputLayout=(D3D12_INPUT_LAYOUT_DESC){batch->solid,4};
-    }
+    if(layout==SOLID)d.InputLayout=(D3D12_INPUT_LAYOUT_DESC){mesh,2};
     d.RasterizerState=(D3D12_RASTERIZER_DESC){.FillMode=D3D12_FILL_MODE_SOLID,.CullMode=cull?D3D12_CULL_MODE_BACK:D3D12_CULL_MODE_NONE,
         .FrontCounterClockwise=TRUE,.DepthClipEnable=TRUE};
     d.BlendState.RenderTarget[0]=(D3D12_RENDER_TARGET_BLEND_DESC){

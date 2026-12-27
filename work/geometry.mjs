@@ -10,6 +10,7 @@ import { table } from '../app/game.mjs'
 import {packedGeometry} from '../app/engine/vertices.mjs'
 import {buildCue} from '../app/engine/cue.mjs'
 import {chalkMeshes} from '../app/chalk.mjs'
+import {finishBook} from './finish-pack.mjs'
 
 test('frustum agrees with the shifted perspective and orthographic projections',()=>{
   const view=new Float32Array(20),planes=new Float32Array(24)
@@ -176,11 +177,24 @@ for(const sn of [false,true]){
 
 test('native and web vertex layouts reuse only identical attributes and preserve all triangle corners',()=>{
   let before=0,after=0,triangles=0
+  const materials=finishBook()
   function check(mesh,kind){
     const old=mesh.finish(),packed=packedGeometry(old,kind)
     assert.equal(packed.indices.length,old.indices.length)
     assert.equal(packed.stride,{model:20,solid:28,full:36}[kind])
     assert.ok(packed.count<=old.count)
+    if(kind==='solid'){
+      const painted=materials.index(packed),table=materials.bytes()
+      const src=Buffer.from(packed.data.buffer,packed.data.byteOffset,packed.data.byteLength)
+      assert.equal(painted.stride,20)
+      assert.equal(painted.indices,packed.indices)
+      for(let i=0;i<packed.count;i++){
+        const v=painted.data.subarray(20*i,20*i+20)
+        const offset=v.readUInt16LE(18)*8
+        assert.ok(v.subarray(0,18).equals(src.subarray(28*i,28*i+18)))
+        assert.ok(table.subarray(offset,offset+8).equals(src.subarray(28*i+20,28*i+28)))
+      }
+    }
     before+=old.data.byteLength
     after+=packed.data.byteLength
     triangles+=old.indices.length/3

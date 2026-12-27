@@ -74,6 +74,17 @@ static void geometry_init(void) {
     Resource *upload=staging(static_size);
     static_writer=write_only(upload);
     first_address=INV(static_geom,GetGPUVirtualAddress);
+    // The first 2 KiB of the static allocation are already CBV-aligned.
+    struct {float color[4];uint32_t params[4];} palette[64]={0};
+    Asset finishes=asset("finishes");
+    if(!finishes.n || finishes.n%8 || finishes.n>8*COUNT(palette))fatal("Finish table");
+    for(unsigned i=0;i<finishes.n/8;i++)for(int j=0;j<4;j++){
+        // Divide once here. Multiplying by a rounded 1/255 changes the
+        // incoming UNORM8 value in the low bits on the reference GPU.
+        palette[i].color[j]=finishes.p[i*8+j]/255.f;
+        palette[i].params[j]=finishes.p[i*8+4+j];
+    }
+    finish_address=put_static(palette,sizeof palette);
     char key[24];
     for(int i=0;i<SHELL_COUNT;i++){
         snprintf(key,sizeof key,"shell%d",i);

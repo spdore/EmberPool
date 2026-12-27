@@ -59,6 +59,7 @@ static ID3D12Device *device;
 static ID3D12GraphicsCommandList *cmd;
 static ID3D12CommandQueue *queue;
 static ID3D12RootSignature *root;
+static D3D12_GPU_VIRTUAL_ADDRESS finish_address;
 static ID3D12Fence *fence;
 static HANDLE event_done;
 static uint64_t issued;
@@ -128,11 +129,12 @@ static void root_init(void) {
         {D3D12_DESCRIPTOR_RANGE_TYPE_SRV,16,0,0,0},
         {D3D12_DESCRIPTOR_RANGE_TYPE_SRV,3,16,0,0}
     };
-    D3D12_ROOT_PARAMETER args[4]={
+    D3D12_ROOT_PARAMETER args[5]={
         {.ParameterType=D3D12_ROOT_PARAMETER_TYPE_CBV,.Descriptor={0,0},.ShaderVisibility=D3D12_SHADER_VISIBILITY_ALL},
         {.ParameterType=D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,.Constants={1,0,32},.ShaderVisibility=D3D12_SHADER_VISIBILITY_ALL},
         {.ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,.DescriptorTable={1,&ranges[0]},.ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL},
         {.ParameterType=D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,.DescriptorTable={1,&ranges[1]},.ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL},
+        {.ParameterType=D3D12_ROOT_PARAMETER_TYPE_CBV,.Descriptor={2,0},.ShaderVisibility=D3D12_SHADER_VISIBILITY_VERTEX},
     };
     D3D12_STATIC_SAMPLER_DESC sampler[3]={0};
     for(int i=0;i<3;i++){
@@ -143,7 +145,7 @@ static void root_init(void) {
         sampler[i].ShaderRegister=i;
         sampler[i].ShaderVisibility=D3D12_SHADER_VISIBILITY_PIXEL;
     }
-    D3D12_ROOT_SIGNATURE_DESC d={4,args,3,sampler,D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
+    D3D12_ROOT_SIGNATURE_DESC d={5,args,3,sampler,D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT};
     ID3DBlob *binary=NULL,*error=NULL;
     HRESULT hr=D3D12SerializeRootSignature(&d,D3D_ROOT_SIGNATURE_VERSION_1,&binary,&error);
     if(FAILED(hr))fatal("Root: %s",error?(char*)INV(error,GetBufferPointer):"invalid signature");
@@ -182,6 +184,7 @@ static void begin_commands(void){
     CMD(SetDescriptorHeaps,1,&textures.heap);
     CMD(SetGraphicsRootDescriptorTable,2,sampled(0));
     CMD(SetGraphicsRootDescriptorTable,3,sampled(16));
+    if(finish_address)CMD(SetGraphicsRootConstantBufferView,4,finish_address);
     float zeros[32]={0};
     CMD(SetGraphicsRoot32BitConstants,1,32,zeros,0);
     calls=triangles=visible_count=uploaded_bytes=0;
