@@ -61,7 +61,7 @@ void main(){
   vec4 ball=balls[idx];
   centre=viewSpace(ball.xyz);
   float r=ball.w,d=centre.z;
-  if(r<.00001 || d<=r){gl_Position=vec4(2.,2.,2.,1.);return;}
+  if(r<.00001 || d<=r || (int(state.z)&(1<<idx))!=0){gl_Position=vec4(2.,2.,2.,1.);return;}
   // Bound the contact-lighting loop once per quad. A surface point is
   // within one radius of the centre, and (sqrt(30)+1)^2 < 42.
   neighbours=ivec2(int(state.x),0);
@@ -200,7 +200,8 @@ void main(){
   local=3.3*corners[gl_VertexID];
   offset=b.xz/(1.46-bed.z);
   vec2 p=b.xz+local*bed.z;
-  gl_Position=b.w<bed.z*.99999?vec4(2.,2.,2.,1.):project(vec3(p.x,.00015,p.y));
+  bool skip=(int(state.z)&(1<<gl_InstanceID))!=0;
+  gl_Position=skip||b.w<bed.z*.99999?vec4(2.,2.,2.,1.):project(vec3(p.x,.00015,p.y));
 }`
 export const contactShader=`
 in vec2 local,offset;

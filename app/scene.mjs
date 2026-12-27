@@ -59,11 +59,13 @@ function roomPass(capture=false) {
   for(const group of room.glass)group.cull(planes)
   gl.enable(gl.CULL_FACE)
   if(capture)draw(p.fixture,room.overhead)
-  draw(p.floor,room.boards)
-  draw(p.cellar,room.cellar)
   gl.colorMask(false,false,false,false)
   for(const group of room.shell)draw(p.depth,group)
   gl.colorMask(true,true,true,true)
+  // The depth-only furniture pass also occludes floorboards and bottles.
+  // Shade only the samples still visible between the stools and shelves.
+  draw(p.floor,room.boards)
+  draw(p.cellar,room.cellar)
   gl.depthFunc(gl.EQUAL)
   gl.depthMask(false)
   for(const group of room.shell)draw(p.lounge,group)
@@ -194,7 +196,8 @@ export function render(g,s,delta){
   else paths.reset()
   const pulse=effect(g,s)
   const chalking=s.phase==='aim' && s.time-s.chalkAt<1.18
-  const reused=frame.draw(data,deck,stick?transform:null,drawGuide?paths:null,!!pulse||chalking)
+  const reused=frame.draw(data,deck,stick?transform:null,drawGuide?paths:null,!!pulse||chalking,
+    s.phase==='aim' && !s.top)
   gpu.begin(!frame.base.repeated)
   if(frame.base.repeated){
     frame.finish()
@@ -209,6 +212,13 @@ export function render(g,s,delta){
     roomPass()
     blend()
     stamp('shade',deck.shades)
+    // Opaque balls hide the shaft shadow. Save their exact depth so
+    // EQUAL still applies the shadow only to uncovered felt samples.
+    if(frame.base.bodies){
+      gl.disable(gl.BLEND)
+      gl.depthMask(true)
+      quad(p.balls,g.b.length)
+    }
     frame.save()
   }
   const damaged=frame.base.tracked
@@ -221,10 +231,11 @@ export function render(g,s,delta){
     gl.depthFunc(gl.LESS)
     gl.disable(gl.SCISSOR_TEST)
   }
-  gl.disable(gl.BLEND)
-  gl.depthMask(true)
-  quad(p.balls,g.b.length)
-  damaged?.balls()
+  if(!frame.base.bodies){
+    gl.disable(gl.BLEND)
+    gl.depthMask(true)
+    quad(p.balls,g.b.length)
+  }
   blend()
   // From high above the table the 0.15 mm shadow offset can round to
   // the same depth as the cloth. Keep those samples on the cloth.

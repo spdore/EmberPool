@@ -1,5 +1,5 @@
 import { fullScreen, program, link } from './engine/gpu.mjs'
-import { background, tileVertex } from './engine/retained.mjs'
+import { background, tileVertex, restoreTile } from './engine/retained.mjs'
 
 export function frameSize(width,height,ratio,limit){
   const w=Math.max(1,Math.round(width*ratio)), h=Math.max(1,Math.round(height*ratio))
@@ -47,11 +47,12 @@ export function createFrame(gl,viewport) {
   const pass=link(gl,program(gl,'HDR',fullScreen,resolve),{source:0})
   const partial=link(gl,program(gl,'HDR tiles',tileVertex,resolve),{source:0})
   const fbo=gl.createFramebuffer()
-  const base=background(gl)
-  let target, depth, scale, ratio, hdr, width, height, w, h
+  const restore=link(gl,program(gl,'Restore scene',tileVertex,restoreTile),{cleanColor:14,cleanDepth:15})
+  const base=background(gl,restore)
+  let target, depth, depthFormat, scale, ratio, hdr, width, height, w, h
   const fences=[null,null]
   let slot=0
-  function allocate(n,useFloat){
+  function allocate(n,useFloat,z=gl.DEPTH_COMPONENT32F){
     if(target) gl.deleteTexture(target)
     if(depth) gl.deleteRenderbuffer(depth)
     width=w*n
@@ -66,7 +67,7 @@ export function createFrame(gl,viewport) {
       gl.texParameteri(gl.TEXTURE_2D,p,gl.CLAMP_TO_EDGE)
     depth=gl.createRenderbuffer()
     gl.bindRenderbuffer(gl.RENDERBUFFER,depth)
-    gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT24,width,height)
+    gl.renderbufferStorage(gl.RENDERBUFFER,z,width,height)
     gl.bindFramebuffer(gl.FRAMEBUFFER,fbo)
     gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,target,0)
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,depth)
@@ -76,7 +77,9 @@ export function createFrame(gl,viewport) {
     if(ok) {
       scale=n
       hdr=useFloat
+      depthFormat=z
     }
+    if(!ok && z===gl.DEPTH_COMPONENT32F)return allocate(n,useFloat,gl.DEPTH_COMPONENT24)
     return ok
   }
   function resize() {
@@ -94,9 +97,9 @@ export function createFrame(gl,viewport) {
       gl.useProgram(p)
       gl.uniform2f(gl.getUniformLocation(p,'stepSize'),1/w,1/h)
     }
-    base.resize(width,height,hdr)
+    base.resize(width,height,hdr,depthFormat)
   }
-  function draw(view,table,cue,paths,animated){
+  function draw(view,table,cue,paths,animated,stationary){
     if(ratio!==window.devicePixelRatio)resize()
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D,null)
@@ -105,7 +108,7 @@ export function createFrame(gl,viewport) {
     gl.enable(gl.DEPTH_TEST)
     gl.depthMask(true)
     gl.disable(gl.BLEND)
-    if(base.begin(view,table,fbo,cue,paths,animated))return true
+    if(base.begin(view,table,fbo,cue,paths,animated,stationary))return true
     gl.clearColor(.008,.004,.003,1)
     gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT)
     return false

@@ -1,0 +1,242 @@
+const { abs, min, max, ceil, floor, clz32 }=Math
+// 5120 x 2880 samples at 64 x 64 take 135 words per surface.
+// Iterate runs of set bits. Empty spans cost one test per 32 columns.
+export function coverage(width,height,tile=96) {
+  const nx=ceil(width/tile),ny=ceil(height/tile)
+  const stride=ceil(nx/32),cells=new Uint32Array(stride*ny)
+  const previous=new Uint32Array(cells.length)
+  const spans=new Float32Array(nx*ny*4)
+  let eye,loX,loY,hiX,hiY
+  function start(view,reuse=false) {
+    eye=view
+    if(reuse)previous.set(cells)
+    cells.fill(0)
+  }
+  function reset() {
+    loX=width
+    loY=height
+    hiX=hiY=0
+  }
+  function bound(x,y,z,r=0) {
+    const c=eye
+    x-=c[0]
+    y-=c[1]
+    z-=c[2]
+    const dx=x*c[4]+y*c[5]+z*c[6],dy=x*c[8]+y*c[9]+z*c[10]
+    const d=c[3]?1:x*c[12]+y*c[13]+z*c[14]
+    const near=c[3]?1:1/max(.012,d-r),far=c[3]?1:1/max(.012,d+r)
+    const sx=width*.5,sy=height*.5
+    loX=min(loX,sx*(1+c[16]*(dx-r)*(dx<r?near:far)))
+    hiX=max(hiX,sx*(1+c[16]*(dx+r)*(dx> -r?near:far)))
+    loY=min(loY,sy*(1+c[11]+c[17]*(dy-r)*(dy<r?near:far)))
+    hiY=max(hiY,sy*(1+c[11]+c[17]*(dy+r)*(dy> -r?near:far)))
+  }
+  function flat(x,y,z,r) {
+    bound(x-r,y,z-r)
+    bound(x+r,y,z-r)
+    bound(x-r,y,z+r)
+    bound(x+r,y,z+r)
+  }
+  function rectangle(left,bottom,right,top){
+    if(left>=right || bottom>=top)return
+    const first=left>>>5,last=(right-1)>>>5
+    const low=-1<<(left&31),high=0xffffffff>>>(-right&31)
+    for(let k=first;k<=last;k++){
+      const bits=(k===first?low:-1)&(k===last?high:-1)
+      for(let i=bottom*stride+k;i<top*stride;i+=stride)cells[i]|=bits
+    }
+  }
+  function mark() {
+    const left=max(0,floor((loX-3)/tile)),bottom=max(0,floor((loY-3)/tile))
+    const right=min(nx,ceil((hiX+3)/tile)),top=min(ny,ceil((hiY+3)/tile))
+    rectangle(left,bottom,right,top)
+  }
+  // An untouched ball can stay in the live HDR and depth targets. When
+  // restoring a tile also redraw any bodies or contact shadows it cuts.
+  // Repeat to closure: shadows can overlap several neighbours in the rack.
+  const boxes=new Int32Array(22*4)
+  let live=0
+  function locate(view){
+    eye=view
+    live=0
+    for(let i=40;i<40+eye[32]*4;i+=4){
+      if(eye[i+3]<=0)continue
+      reset()
+      bound(eye[i],eye[i+1],eye[i+2],eye[i+3])
+      if(eye[i+3]>=eye[22]*.99998)flat(eye[i],.00015,eye[i+2],3.3*eye[22])
+      const j=i-40
+      boxes[j]=max(0,floor((loX-3)/tile))
+      boxes[j+1]=max(0,floor((loY-3)/tile))
+      boxes[j+2]=min(nx,ceil((hiX+3)/tile))
+      boxes[j+3]=min(ny,ceil((hiY+3)/tile))
+      if(boxes[j]<boxes[j+2] && boxes[j+1]<boxes[j+3])live|=1<<(j>>2)
+    }
+  }
+  function touch(i){
+    const left=boxes[i],right=boxes[i+2]
+    const first=left>>>5,last=(right-1)>>>5
+    for(let k=first;k<=last;k++){
+      const bits=(k===first?-1<<(left&31):-1)&(k===last?0xffffffff>>>(-right&31):-1)
+      for(let j=boxes[i+1]*stride+k;j<boxes[i+3]*stride;j+=stride)if(cells[j]&bits)return true
+    }
+    return false
+  }
+  function include(i){
+    rectangle(boxes[i],boxes[i+1],boxes[i+2],boxes[i+3])
+  }
+  function balls(view,unchanged){
+    if(!unchanged){
+      // A moving ball affects light and reflections on its neighbours.
+      // Refresh both footprints, even when a ball has just disappeared.
+      for(let m=live;m;m&=m-1)include(4*(31-Math.clz32(m&-m)))
+      locate(view)
+      for(let m=live;m;m&=m-1)include(4*(31-Math.clz32(m&-m)))
+      return 0
+    }
+    eye=view
+    // This is the only moving pass drawn underneath the balls.
+    if(view[25]!==4)shade()
+    let keep=live,before
+    do{
+      before=keep
+      for(let m=before;m;m&=m-1){
+        const bit=m&-m,i=4*(31-Math.clz32(bit))
+        if(!touch(i))continue
+        include(i)
+        keep^=bit
+      }
+    }while(keep!==before && keep)
+    return keep
+  }
+  function shaft(){
+    // The cue fades to zero at a view depth of .19. Its .017 m envelope
+    // can cross the near plane, so trim the centreline before projecting.
+    const x=eye[24],y=eye[25],z=eye[26],dx=eye[28]-x,dy=eye[29]-y,dz=eye[30]-z
+    const a=(x-eye[0])*eye[12]+(y-eye[1])*eye[13]+(z-eye[2])*eye[14]
+    const step=dx*eye[12]+dy*eye[13]+dz*eye[14]
+    if(max(a,a+step)<.172)return
+    const lo=a<.172?(.172-a)/step:0,hi=a+step<.172?(.172-a)/step:1
+    let u=lo
+    for(let j=1;j<=8;j++){
+      const v=lo+(hi-lo)*j/8
+      reset()
+      bound(x+dx*u,y+dy*u,z+dz*u,.017)
+      bound(x+dx*v,y+dy*v,z+dz*v,.017)
+      mark()
+      u=v
+    }
+  }
+  // Mark short sections of the taper. A single rectangle around the
+  // tip and butt would include much of the table for a diagonal shot.
+  // Clip the projected cloth rectangle against the lower viewport plane
+  // in world space. Near the cushion a corner behind the camera can
+  // otherwise expand a narrow shaft shadow to the entire screen width.
+  function clothRect(a,b,c,d){
+    const v=eye,k=1+v[11]
+    const nx=k*v[12]+v[17]*v[8],nz=k*v[14]+v[17]*v[10]
+    const offset=(k*v[13]+v[17]*v[9])*v[1]-.00001
+    const ac=nx*(a-v[0])+nz*(c-v[2])-offset
+    const bc=nx*(b-v[0])+nz*(c-v[2])-offset
+    const ad=nx*(a-v[0])+nz*(d-v[2])-offset
+    const bd=nx*(b-v[0])+nz*(d-v[2])-offset
+    if(v[3] || min(ac,bc,ad,bd)>=0){
+      bound(a,0,c);bound(a,0,d);bound(b,0,c);bound(b,0,d)
+      return
+    }
+    if(max(ac,bc,ad,bd)<0)return
+    if(ac>=0)bound(a,0,c)
+    if(bc>=0)bound(b,0,c)
+    if(ad>=0)bound(a,0,d)
+    if(bd>=0)bound(b,0,d)
+    if((ac>=0)!==(ad>=0))bound(a,0,c+(d-c)*ac/(ac-ad))
+    if((bc>=0)!==(bd>=0))bound(b,0,c+(d-c)*bc/(bc-bd))
+    if((ac>=0)!==(bc>=0))bound(a+(b-a)*ac/(ac-bc),0,c)
+    if((ad>=0)!==(bd>=0))bound(a+(b-a)*ad/(ad-bd),0,d)
+  }
+  function footprint(t){
+    const dx=(eye[28]-eye[24])/8,dz=(eye[30]-eye[26])/8
+    const x=eye[24]+t*dx,z=eye[26]+t*dz
+    const r=4.5*(.008+(eye[25]+(t+1)*(eye[29]-eye[25])/8)*.26)
+    const w=eye[20]+.11,l=eye[21]+.11
+    const a=max(-w,min(x,x+dx)-r),b=min(w,max(x,x+dx)+r)
+    const c=max(-l,min(z,z+dz)-r),d=min(l,max(z,z+dz)+r)
+    if(a>b || c>d)return
+    clothRect(a,b,c,d)
+  }
+  function shade() {
+    let x0=width,y0=height,x1=0,y1=0
+    for(let j=0;j<8;j++){
+      reset()
+      footprint(j)
+      mark()
+      x0=min(x0,loX);x1=max(x1,hiX)
+      y0=min(y0,loY);y1=max(y1,hiY)
+    }
+    const left=max(0,floor(x0-3)),bottom=max(0,floor(y0-3))
+    return [left,bottom,max(0,min(width,ceil(x1+3))-left),max(0,min(height,ceil(y1+3))-bottom)]
+  }
+  function guides(batch) {
+    if(!batch.instances)return
+    const a=batch.values
+    if(a.length>4096)return all()
+    for(let i=0;i<a.length;i+=8){
+      const r=abs(a[i+5])
+      const x=a[i],z=a[i+1],dx=a[i+2]-x,dz=a[i+3]-z
+      const count=a[i+5]>0?max(1,ceil(max(abs(dx),abs(dz))*6)):1
+      for(let k=0;k<count;k++){
+        reset()
+        flat(x+dx*k/count,a[i+4],z+dz*k/count,r)
+        if(a[i+5]>0)flat(x+dx*(k+1)/count,a[i+4],z+dz*(k+1)/count,r)
+        mark()
+      }
+    }
+  }
+  function all(){rectangle(0,0,nx,ny)}
+  function effect([x,z,id,t]){
+    reset()
+    flat(x,.0011,z,t<0?.06:id===1?.38:.26)
+    mark()
+  }
+  function regions(visit,union=false){
+    let x0,y0,x1,y1
+    for(let y=0;y<ny;y++){
+      let start=-1
+      for(let k=0;k<stride;k++){
+        const i=y*stride+k
+        let mask=cells[i]|(union?previous[i]:0)
+        while(mask){
+          const bit=mask&-mask,next=(mask+bit)|0
+          const left=32*k+31-clz32(bit)
+          const end=32*k+(next?31-clz32(next&-next):32)
+          mask&=next
+          if(start<0)start=left
+          // Join runs crossing a word boundary before merging equal rows.
+          if(!next && k+1<stride && ((cells[i+1]|(union?previous[i+1]:0))&1))break
+          const right=min(width,tile*end)
+          if(x0!==tile*start || x1!==right || y1!==tile*y){
+            if(y1)visit(x0,y0,x1,y1)
+            x0=tile*start
+            x1=right
+            y0=tile*y
+          }
+          start=-1
+          y1=min(height,tile*(y+1))
+        }
+      }
+    }
+    if(y1)visit(x0,y0,x1,y1)
+  }
+  let count=0
+  function append(x,y,right,top){
+    spans[count++]=2*x/width-1
+    spans[count++]=2*y/height-1
+    spans[count++]=2*right/width-1
+    spans[count++]=2*top/height-1
+  }
+  function pack(union=false){
+    count=0
+    regions(append,union)
+    return count/4
+  }
+  return {start,locate,balls,shaft,shade,guides,effect,all,regions,spans,pack}
+}
