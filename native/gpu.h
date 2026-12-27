@@ -82,6 +82,7 @@ static uint64_t issued;
 static Page pages[IN_FLIGHT],*page;
 static IDXGIFactory4 *factory;
 static IDXGISwapChain3 *swap;
+static int keep_backbuffers;
 static BOOL allow_tearing;
 static Resource *back[BACKBUFFERS];
 static unsigned back_id;
@@ -273,9 +274,16 @@ static void backbuffers(void){
     if(!swap){
         DXGI_SWAP_CHAIN_DESC1 d={.Width=screen_w,.Height=screen_h,.Format=RGBA,.SampleDesc={1,0},
           .BufferUsage=DXGI_USAGE_RENDER_TARGET_OUTPUT,.BufferCount=BACKBUFFERS,.Scaling=DXGI_SCALING_STRETCH,
-          .SwapEffect=DXGI_SWAP_EFFECT_FLIP_DISCARD,.AlphaMode=DXGI_ALPHA_MODE_IGNORE,.Flags=flags};
+          .SwapEffect=keep_backbuffers?DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL:DXGI_SWAP_EFFECT_FLIP_DISCARD,
+          .AlphaMode=DXGI_ALPHA_MODE_IGNORE,.Flags=flags};
         IDXGISwapChain1 *s=NULL;
-        VERIFY(INV(factory,CreateSwapChainForHwnd,(IUnknown*)queue,window,&d,NULL,NULL,&s));
+        HRESULT result=INV(factory,CreateSwapChainForHwnd,(IUnknown*)queue,window,&d,NULL,NULL,&s);
+        if(FAILED(result)&&keep_backbuffers){
+            keep_backbuffers=0;
+            d.SwapEffect=DXGI_SWAP_EFFECT_FLIP_DISCARD;
+            result=INV(factory,CreateSwapChainForHwnd,(IUnknown*)queue,window,&d,NULL,NULL,&s);
+        }
+        VERIFY(result);
         VERIFY(INV(s,QueryInterface,IID_CREATE(IDXGISwapChain3,swap)));
         RELEASE(s);
         INV(factory,MakeWindowAssociation,window,DXGI_MWA_NO_ALT_ENTER);

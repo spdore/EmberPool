@@ -36,27 +36,35 @@ static void pose_cue(void){
     play.draw_cue=alpha>.001;
 }
 static V3 three(const float *p){return v3(p[0],p[1],p[2]);}
-static void cue_shadow(void){
-    if(gpu_data[25]>=4.f)return;
+static D3D12_RECT shadow_bounds(void){
+    if(gpu_data[25]>=4.f)return (D3D12_RECT){0};
     // The shaft casts a Gaussian footprint on the cloth, cut at <1/2^24.
     Region b=no_region();
     const Table *t=&play.game.t;
-    for(int i=0;i<2;i++){
-        V3 p=three(gpu_data+24+4*i);
-        double k=4.5*(.008+.26*p.y);
-        double a=limit(p.x-k,-t->w-.04,t->w+.04),c=limit(p.x+k,-t->w-.04,t->w+.04);
-        double d=limit(p.z-k,-t->l-.04,t->l+.04),e=limit(p.z+k,-t->l-.04,t->l+.04);
-        include_point(&b,a,0,d,0);include_point(&b,a,0,e,0);
-        include_point(&b,c,0,d,0);include_point(&b,c,0,e,0);
+    V3 p=three(gpu_data+24),step=mul3(sub3(three(gpu_data+28),p),.125);
+    for(int i=0;i<8;i++,p=add3(p,step)){
+        V3 q=add3(p,step);
+        double k=4.5*(.008+.26*fmax(p.y,q.y));
+        double a=fmax(fmin(p.x,q.x)-k,-t->w-.11),c=fmin(fmax(p.x,q.x)+k,t->w+.11);
+        double d=fmax(fmin(p.z,q.z)-k,-t->l-.11),e=fmin(fmax(p.z,q.z)+k,t->l+.11);
+        if(a>c||d>e)continue;
+        Region part=no_region();
+        include_point(&part,a,0,d,0);include_point(&part,a,0,e,0);
+        include_point(&part,c,0,d,0);include_point(&part,c,0,e,0);
+        if(cache.track)include_tiles(cache.shadow,footprint(part));
+        b.x0=fmin(b.x0,part.x0);b.x1=fmax(b.x1,part.x1);
+        b.y0=fmin(b.y0,part.y0);b.y1=fmax(b.y1,part.y1);
     }
     int x0=(int)limit(b.x0-3,0,gpu_w),x1=(int)limit(b.x1+4,0,gpu_w);
     int y0=(int)limit(b.y0-3,0,gpu_h),y1=(int)limit(b.y1+4,0,gpu_h);
-    if(x0>=x1||y0>=y1)return;
-    D3D12_RECT box={x0,gpu_h-y1,x1,gpu_h-y0},screen={0,0,gpu_w,gpu_h};
+    return (D3D12_RECT){x0,gpu_h-y1,x1,gpu_h-y0};
+}
+static void cue_shadow(D3D12_RECT box){
+    if(box.left>=box.right||box.top>=box.bottom)return;
+    D3D12_RECT screen={0,0,gpu_w,gpu_h};
     CMD(RSSetScissorRects,1,&box);
     draw(SHAFT,&deck->bed);
     CMD(RSSetScissorRects,1,&screen);
-    mark(b);
 }
 static void cue_body(void){
     if(!play.draw_cue)return;
@@ -66,10 +74,14 @@ static void cue_body(void){
         if(u<.172 && v<.172)return;
         if(v<.172)end=add3(tip,mul3(sub3(end,tip),(u-.172)/(u-v)));
         else if(u<.172)tip=add3(end,mul3(sub3(tip,end),(v-.172)/(v-u)));
-        Region b=no_region();
-        include_point(&b,tip.x,tip.y,tip.z,.017);
-        include_point(&b,end.x,end.y,end.z,.017);
-        mark(b);
+        V3 step=mul3(sub3(end,tip),.125);
+        for(int i=0;i<8;i++){
+            Region b=no_region();
+            include_point(&b,tip.x,tip.y,tip.z,.017);
+            tip=add3(tip,step);
+            include_point(&b,tip.x,tip.y,tip.z,.017);
+            mark(b);
+        }
     }
     constants(play.model,0,16);
     draw(CUE,&geometry.cue);
@@ -86,7 +98,7 @@ static void chalk_overlay(void){
     block=1;
     constants(&block,28,1);draw(RUB,&geometry.chalk);
     quads(DUST,96);
-    if(cache.track)memset(cache.mask,1,(size_t)cache.rows*MAX_COLS);
+    mark_all();
 }
 static void skill_flash(void){
     Match *g=&play.game;

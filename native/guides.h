@@ -67,12 +67,23 @@ static void sight_lines(Lines *a,Lines *top){
 static void strips(Lines a,enum Pass pass){
     if(!a.n)return;
     if(cache.track){
-        if(a.n>512)memset(cache.mask,1,(size_t)cache.rows*MAX_COLS);
+        if(a.n>512)mark_all();
         else for(unsigned i=0;i<a.n;i++){
-            Strip l=a.p[i];Region b=no_region();
-            include_point(&b,l.x,l.h,l.z,fabs(l.w));
-            if(l.w>0)include_point(&b,l.u,l.h,l.v,l.w);
-            mark(b);
+            Strip l=a.p[i];
+            if(l.w<0){
+                Region b=no_region();
+                include_flat(&b,l.x,l.h,l.z,-l.w);
+                mark(b);
+                continue;
+            }
+            int n=1+(int)(6*fmax(fabs(l.u-l.x),fabs(l.v-l.z)));
+            double dx=(l.u-l.x)/n,dz=(l.v-l.z)/n;
+            for(int j=0;j<n;j++){
+                Region b=no_region();
+                include_point(&b,l.x+j*dx,l.h,l.z+j*dz,l.w);
+                include_point(&b,l.x+(j+1)*dx,l.h,l.z+(j+1)*dz,l.w);
+                mark(b);
+            }
         }
     }
     draw_dynamic(pass,a.p,a.n);

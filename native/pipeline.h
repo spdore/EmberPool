@@ -5,7 +5,7 @@ enum ZMode {Z_NONE,Z_ALL,Z_MATCH,Z_FRONT,Z_READ};
 #undef OPAQUE
 enum Blend {OPAQUE,ALPHA,ADD,LIGHTLESS};
 enum Pass {
-    MIP_LDR,MIP_GAMMA,MIP_R,MIP_HDR,SURFACES,RESOLVE,TEMPORAL,RESTORE,
+    MIP_LDR,MIP_GAMMA,MIP_R,MIP_HDR,SURFACES,RESOLVE,TILE_RESOLVE,TEMPORAL,RESTORE,
     FLOOR,DEPTH_ONLY,LOUNGE,GLASS,BOTTLE,ART,FIXTURE,FRAME,BED,RAILS,SHAFT,CUE,
     BALL,CONTACT,STAMP,GLOW,PATH,TOP_PATH,PULSE,RUB,DUST,PASS_COUNT
 };
@@ -73,6 +73,7 @@ static void pipelines_init(void) {
     make_pipe(SURFACES,"vs_full","ps_surface",EMPTY,0,Z_NONE,OPAQUE,RGBA);
     if(temporal)make_pipe(TEMPORAL,"vs_full","ps_temporal",EMPTY,0,Z_NONE,OPAQUE,RGBA);
     make_pipe(RESOLVE,"vs_full","ps_resolve",EMPTY,0,Z_NONE,OPAQUE,RGBA);
+    if(keep_backbuffers)make_pipe(TILE_RESOLVE,"vs_tile","ps_resolve_tile",STAMPS,0,Z_NONE,OPAQUE,RGBA);
     make_pipe(RESTORE,"vs_tile","ps_restore",STAMPS,0,Z_ALL,OPAQUE,HDR);
     make_pipe(FLOOR,"vs_inst","ps_floor",INSTANCED,1,Z_FRONT,OPAQUE,HDR);
     make_pipe(DEPTH_ONLY,"vs_depth",NULL,INSTANCED,1,Z_FRONT,LIGHTLESS,HDR);

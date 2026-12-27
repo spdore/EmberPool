@@ -2,7 +2,7 @@ param([switch]$Art,[switch]$Rebuild,[switch]$Kernels,[switch]$ShadersOnly,[switc
 $ErrorActionPreference='Stop'
 Set-Location -LiteralPath (Split-Path -Parent $PSScriptRoot)
 foreach ($dir in 'work/native/art','work/native/shaders','work/bin','work/reports') {
-    [void][IO.Directory]::CreateDirectory([IO.Path]::GetFullPath($dir))
+    [void][IO.Directory]::CreateDirectory((Join-Path $PWD.Path $dir))
 }
 function Assert-LocalBuildResult([string] $step){
     if ($LASTEXITCODE -ne 0) {throw "$step failed ($LASTEXITCODE)"}

@@ -33,7 +33,7 @@ static void profile_end(void) {
     wait_ticket(submit());
     const uint64_t *times=NULL;
     VERIFY(INV(probe.times,Map,0,NULL,(void**)&times));
-    static const char *names[]={"rails","cloth","frame","floor","bottles","depth","lounge","glass+halo","balls+shadows","resolve"};
+    static const char *names[]={"rails","cloth","frame","depth","floor","bottles","lounge","glass+halo","balls+shadows","resolve"};
     double total=0.;
     for(int i=0;i<stride-1;i++){
         double sum=0.;

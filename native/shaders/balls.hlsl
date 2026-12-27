@@ -20,7 +20,7 @@ Sphere vs_ball(uint id:SV_VertexID,uint index:SV_InstanceID){
         o.slope=(centre.xy*d+v*r*sqrt(centre.xy*centre.xy+a))/a;
     }
     o.pos=float4(o.slope*lens.xy+float2(rightAxis.w,upAxis.w),0.,1.); // lens jitter
-    if(r<.00001||d<=r)o.pos=float4(2.,2.,2.,1.);
+    if(r<.00001||d<=r||((uint)state.z&(1u<<index)))o.pos=float4(2.,2.,2.,1.);
     return o;
 }
 Hit ballLighting(Sphere input) {
@@ -104,7 +104,8 @@ Shadow vs_contact(uint id:SV_VertexID,uint i:SV_InstanceID) {
     o.local=3.3*corner(id);
     o.offset=b.xz/(1.46-bed.z);
     float2 p=b.xz+o.local*bed.z;
-    o.pos=b.w<bed.z*.99999?float4(2.,2.,2.,1.):project(float3(p.x,.00015,p.y));
+    bool kept=((uint)state.z&(1u<<i))!=0;
+    o.pos=kept||b.w<bed.z*.99999?float4(2.,2.,2.,1.):project(float3(p.x,.00015,p.y));
     return o;
 }
 float4 ps_contact(Shadow s):SV_Target{

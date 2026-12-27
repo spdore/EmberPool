@@ -132,16 +132,16 @@ static void stamps(enum Pass id,const Mesh *g) {
 }
 static void lounge(int capture){
     if(capture)draw(FIXTURE,&geometry.overhead);
+    for(int i=0;i<SHELL_COUNT;i++){
+        visible(geometry.shell+i);
+        if(!no_pre)draw(DEPTH_ONLY,geometry.shell+i);
+    }
+    profile_stamp();
     visible(&geometry.boards);
     draw(FLOOR,&geometry.boards);
     profile_stamp();
     visible(&geometry.bottles);
     draw(BOTTLE,&geometry.bottles);
-    profile_stamp();
-    for(int i=0;i<SHELL_COUNT;i++){
-        visible(geometry.shell+i);
-        if(!no_pre)draw(DEPTH_ONLY,geometry.shell+i);
-    }
     profile_stamp();
     for(int i=0;i<SHELL_COUNT;i++){
         draw(LOUNGE,geometry.shell+i);

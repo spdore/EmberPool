@@ -137,6 +137,7 @@ static void run(LPWSTR args,double start){
     temporal=wcsstr(args,L"--taa")!=NULL;
     if(temporal){scene_hdr=DXGI_FORMAT_R16G16B16A16_FLOAT;samples=2;coverage=1;}
     if(wcsstr(args,L"--rgb"))scene_hdr=DXGI_FORMAT_R11G11B10_FLOAT;
+    keep_backbuffers=cache.enabled && coverage==1 && !wcsstr(args,L"--full-resolve");
     detailed=wcsstr(args,L"--detailed")!=NULL;
     no_pre=wcsstr(args,L"--nopre")!=NULL;
     method=wcsstr(args,L"--quad")?1:wcsstr(args,L"--cross")?2:0;

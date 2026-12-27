@@ -3,22 +3,28 @@
 // At a fixed pose restore only the tiles dirtied by the last frame.
 // Screen coordinates are bottom-up in clip space. The fragment shader reads
 // native D32F and RGBA16F samples at exactly the same integer coordinates.
-#define TILE 96
+#define TILE 64
 #define MAX_COLS 192
 #define MAX_ROWS 144
+#define ROW_WORDS (MAX_COLS/64)
 typedef struct {float x0,y0,x1,y1,pad[4];} RectStamp;
 typedef struct {double x0,y0,x1,y1;} Region;
+typedef uint64_t TileMask[MAX_ROWS][ROW_WORDS];
+typedef struct {uint64_t bits[ROW_WORDS]; int bottom,top;} TileRect;
 static struct {
     Image color,depth;
-    unsigned char mask[MAX_ROWS][MAX_COLS];
+    TileMask mask,shown[BACKBUFFERS],shadow;
+    unsigned valid,live;
+    TileRect ball[22];
+    float objects[304-32];
     RectStamp spans[MAX_ROWS*((MAX_COLS+1)/2)];
-    int w,h,ready,track,cols,rows,age,enabled;
+    int w,h,ready,track,cols,rows,age,enabled,baked_bodies;
     float pose[24];
     unsigned hits,misses;
 } cache;
 static void reset_cache(int w,int h){
     RELEASE(cache.color.r);RELEASE(cache.depth.r);
-    cache.ready=cache.age=cache.track=0;
+    cache.ready=cache.age=cache.track=cache.valid=cache.baked_bodies=0;
     cache.w=w;cache.h=h;
     cache.cols=(w+TILE-1)/TILE;
     cache.rows=(h+TILE-1)/TILE;
@@ -47,22 +53,74 @@ static void include_flat(Region *b,double x,double y,double z,double r){
     include_point(b,x-r,y,z-r,0);include_point(b,x+r,y,z-r,0);
     include_point(b,x-r,y,z+r,0);include_point(b,x+r,y,z+r,0);
 }
-static void mark(Region b){
-    if(!cache.track)return;
+static TileRect footprint(Region b){
     int a=(int)clampd(floor((b.x0-3.)/TILE),0,cache.cols),c=(int)clampd(ceil((b.x1+3.)/TILE),0,cache.cols);
     int lo=(int)clampd(floor((b.y0-3.)/TILE),0,cache.rows),hi=(int)clampd(ceil((b.y1+3.)/TILE),0,cache.rows);
-    if(c>a)for(int y=lo;y<hi;y++)memset(cache.mask[y]+a,1,(size_t)(c-a));
+    TileRect r={.bottom=lo,.top=hi};
+    if(a>=c || lo>=hi)return (TileRect){0};
+    for(int w=a>>6;w*64<c;w++){
+        int x=w*64;
+        r.bits[w]=(UINT64_MAX<<(a>x?a-x:0)) & (UINT64_MAX>>(c<x+64?x+64-c:0));
+    }
+    return r;
 }
-static void mark_balls(void) {
-    if(!cache.track)return;
+static inline void include_tiles(TileMask tiles,TileRect r){
+    for(int y=r.bottom;y<r.top;y++)
+        for(int w=0;w<ROW_WORDS;w++)tiles[y][w]|=r.bits[w];
+}
+static void mark(Region b){
+    if(cache.track)include_tiles(cache.mask,footprint(b));
+}
+static void mark_all(void){
+    mark((Region){0,0,gpu_w,gpu_h});
+}
+static void locate_balls(void){
+    cache.live=0;
+    memcpy(cache.objects,gpu_data+32,sizeof cache.objects);
     for(int j=0;j<(int)gpu_data[32];j++){
         float *b=gpu_data+40+4*j;
         if(b[3]<=.00001f)continue;
         Region rect=no_region();
         include_point(&rect,b[0],b[1],b[2],b[3]);
         if(b[3]>=gpu_data[22]*.99998)include_flat(&rect,b[0],.00015,b[2],3.3*gpu_data[22]);
-        mark(rect);
+        cache.ball[j]=footprint(rect);
+        if(cache.ball[j].top)cache.live|=1u<<j;
     }
+}
+static void mark_balls(void){
+    for(unsigned m=cache.live;m;m&=m-1)include_tiles(cache.mask,cache.ball[__builtin_ctz(m)]);
+}
+static int touches(TileRect r){
+    for(int y=r.bottom;y<r.top;y++)
+        for(int w=0;w<ROW_WORDS;w++)if(cache.mask[y][w]&r.bits[w])return 1;
+    return 0;
+}
+static void refresh_balls(void){
+    // Movement can affect another ball's lighting. Include all balls in
+    // both positions and queue the change for every outstanding image.
+    if(memcmp(cache.objects,gpu_data+32,sizeof cache.objects)){
+        mark_balls();
+        locate_balls();
+        mark_balls();
+        for(int i=0;i<BACKBUFFERS;i++)if(cache.valid&(1u<<i))
+            for(int y=0;y<cache.rows;y++)
+                for(int w=0;w<ROW_WORDS;w++)cache.shown[i][y][w]|=cache.mask[y][w];
+        return;
+    }
+    // Preserve untouched spheres. Transitive closure is necessary when
+    // restoring part of a shadow exposes the neighbouring contact patch.
+    unsigned keep=cache.live,before;
+    do{
+        before=keep;
+        for(unsigned m=before;m;m&=m-1){
+            unsigned j=__builtin_ctz(m);
+            if(touches(cache.ball[j])){
+                include_tiles(cache.mask,cache.ball[j]);
+                keep^=1u<<j;
+            }
+        }
+    }while(keep && before!=keep);
+    gpu_data[34]=(float)keep;
 }
 static void backup_tiles(void){
     change(scene_color.r,COLOR_WRITES,COPY_OUT);
@@ -76,37 +134,95 @@ static void backup_tiles(void){
     change(scene_color.r,COPY_OUT,COLOR_WRITES);
     change(scene_depth.r,COPY_OUT,DEPTH_WRITES);
 }
-static void restore_tiles(void){
+// Both targets share the same clip space. Each tile is an even number
+// of source samples across, so downsampling never splits an output pixel.
+static unsigned tile_spans(const TileMask other){
     unsigned count=0;
     float sx=2.f*TILE/gpu_w,sy=2.f*TILE/gpu_h;
     for(int y=0;y<cache.rows;y++){
-        unsigned char *row=cache.mask[y];
-        for(int x=0;x<cache.cols;x++){
-            if(!row[x])continue;
-            int a=x;
-            while(x+1<cache.cols && row[x+1])x++;
-            cache.spans[count++]=(RectStamp){a*sx-1,y*sy-1,(x+1)*sx-1,(y+1)*sy-1,{0}};
+        for(int w=0;w<ROW_WORDS;w++){
+            uint64_t mask=cache.mask[y][w]|other[y][w];
+            while(mask){
+                // Enumerate occupied runs only. Clearing a run needs no
+                // shift by 64, even at the right edge of a full word.
+                int first=__builtin_ctzll(mask);
+                uint64_t next=mask+(UINT64_C(1)<<first);
+                int end=next?__builtin_ctzll(next):64;
+                mask&=next;
+                float x0=(64*w+first)*sx-1,x1=(64*w+end)*sx-1;
+                RectStamp *last=count?cache.spans+count-1:NULL;
+                if(last && last->x0==x0 && last->x1==x1 && last->y1==y*sy-1){
+                    last->y1=(y+1)*sy-1;
+                    continue;
+                }
+                cache.spans[count++]=(RectStamp){x0,y*sy-1,x1,(y+1)*sy-1,{0}};
+            }
         }
     }
+    return count;
+}
+static void restore_tiles(void){
+    unsigned count=tile_spans(cache.mask);
     target(4,0,gpu_w,gpu_h,0);
     draw_dynamic(RESTORE,cache.spans,count);
 }
+// A swap buffer may be several frames old. Restore its own previous footprint
+// plus today's. The three-sample margin in mark covers neighbour taps.
+// FLIP_DISCARD, HUD, resize, lens changes and reprojection invalidate reuse.
+static void resolve_tiles(int overlay){
+    if(!keep_backbuffers || !cache.track || overlay){
+        cache.valid=0;
+        fullscreen(RESOLVE);
+        return;
+    }
+    if(cache.age==1)cache.valid=0;
+    unsigned bit=1u<<back_id;
+    if(cache.valid&bit){
+        unsigned n=tile_spans(cache.shown[back_id]);
+        draw_dynamic(TILE_RESOLVE,cache.spans,n);
+    }else{
+        fullscreen(RESOLVE);
+        cache.valid|=bit;
+    }
+    memcpy(cache.shown[back_id],cache.mask,cache.rows*sizeof(cache.mask[0]));
+}
 static void static_scene(void);
-static void room_or_cache(void) {
+static void prepare_tiles(int aiming) {
     int same=cache.enabled && cache.ready && !memcmp(cache.pose,gpu_data,sizeof cache.pose);
     if(!same){
         memcpy(cache.pose,gpu_data,sizeof cache.pose);
         cache.age=0;
     }else if(cache.age<2)cache.age++;
+    // During aim the opaque ball pass can precede the shaft shadow. The
+    // latter only touches samples whose depth is equal to the bare felt.
+    // Contacts remain in their original blend order after the shaft.
+    if(cache.age<2)cache.baked_bodies=cache.age==1 && aiming;
+    else if(cache.baked_bodies && memcmp(cache.objects,gpu_data+32,sizeof cache.objects)){
+        cache.baked_bodies=0;
+        cache.age=1;
+    }
+    cache.track=cache.age>0;
+    if(cache.track)memset(cache.shadow,0,cache.rows*sizeof(cache.shadow[0]));
+}
+static void room_or_cache(void){
     if(cache.age==2){
+        // The shaft shadow is the only dynamic primitive behind the balls.
+        for(int y=0;y<cache.rows;y++)
+            for(int w=0;w<ROW_WORDS;w++)cache.mask[y][w]|=cache.shadow[y][w];
+        refresh_balls();
+        upload_frame();
         restore_tiles();
         cache.hits++;
     }else {
+        upload_frame();
         static_scene();
-        if(cache.age==1)backup_tiles();
+        if(cache.age==1){
+            if(cache.baked_bodies)quads(BALL,(int)gpu_data[32]);
+            backup_tiles();
+            locate_balls();
+        }
         cache.misses++;
     }
-    cache.track=cache.age>0;
-    if(cache.track)memset(cache.mask,0,(size_t)cache.rows*MAX_COLS);
+    if(cache.track)memcpy(cache.mask,cache.shadow,cache.rows*sizeof(cache.mask[0]));
 }
 #endif

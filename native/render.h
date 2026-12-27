@@ -77,12 +77,13 @@ static void static_scene(void){
 }
 static void draw_match(void){
     begin_commands();
-    upload_frame();
-    if(history.active){cache.track=0;static_scene();cache.misses++;}
+    if(history.active)cache.track=0;
+    else prepare_tiles(play.phase==AIMING);
+    D3D12_RECT shadow=shadow_bounds();
+    if(history.active){upload_frame();static_scene();cache.misses++;}
     else room_or_cache();
-    cue_shadow();
-    mark_balls();
-    quads(BALL,(int)gpu_data[32]);
+    cue_shadow(shadow);
+    if(!cache.track||!cache.baked_bodies)quads(BALL,(int)gpu_data[32]);
     quads(CONTACT,(int)gpu_data[32]);
     skill_flash();
     draw_guides();
@@ -96,10 +97,10 @@ static void resolve_screen(int overlay){
     target(back_id,-1,screen_w,screen_h,0);
     float size[]={1.f/screen_w,1.f/screen_h,(float)overlay,0.f};
     constants(size,16,4);
-    if(history.active)history_output();
+    if(history.active){cache.valid=0;history_output();}
     else{
         change(scene_color.r,COLOR_WRITES,SAMPLING);
-        fullscreen(RESOLVE);
+        resolve_tiles(overlay);
         change(scene_color.r,SAMPLING,COLOR_WRITES);
     }
     profile_stamp();

@@ -140,7 +140,7 @@ static void play_ball_data(double dt) {
     Match *g=&play.game;
     const Table *t=&g->t;
     put4(gpu_data+20,t->w,t->l,t->r,t->baulk);
-    put4(gpu_data+32,(float)g->count,(float)snooker(g),play.time,0);
+    put4(gpu_data+32,(float)g->count,(float)snooker(g),0,0);
     for(unsigned i=0;i<g->count;i++){
         BallVisual *v=play.spin+i;
         double d=v->drop=g->off[i]?fmin(1.,v->drop+dt*5.):0.;
