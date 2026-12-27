@@ -7,7 +7,9 @@ export const buildSource=`
 in vec2 st;
 uniform sampler2D noiseField,scars;
 uniform int layer;
-out vec4 material;
+layout(location=0)out vec4 material;
+layout(location=1)out float plasterPlane;
+layout(location=2)out float ashPlane;
 const float pi=3.14159265;
 vec4 noiseAt(vec2 p,vec2 f) {
   vec2 uv=p*f;
@@ -77,7 +79,13 @@ vec2 heightPair(vec2 p){
   return vec2(wear*.24-scratch*.39,.27+wear*.145+.42*scratch);
 }
 void main(){
-  if(layer==2){material=vec4(textiles(st),1.); return;}
+  if(layer==2){
+    vec3 grain=textiles(st);
+    material=vec4(grain.r);
+    plasterPlane=grain.g;
+    ashPlane=grain.b;
+    return;
+  }
   // Two UNORM8 channels store signed height in [-4,4] with enough
   // precision to form the final 8-bit normal, even without float targets.
   vec2 field=heightPair(st);
@@ -104,15 +112,15 @@ export function loadSurfaces(gl,light) {
   const aniso=ext?gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT):1
   const target=gl.TEXTURE_2D
   const maps={}
-  function bind(unit) {
+  function bind(unit,kind=target) {
     gl.activeTexture(gl.TEXTURE0+unit)
     const tex=gl.createTexture()
-    gl.bindTexture(target,tex)
+    gl.bindTexture(kind,tex)
     return tex
   }
-  function complete(name,texture,width,height,bytes=4) {
-    gl.generateMipmap(target)
-    filterTexture(gl,target,ext,aniso)
+  function complete(name,texture,width,height,bytes=4,kind=target) {
+    gl.generateMipmap(kind)
+    filterTexture(gl,kind,ext,aniso)
     maps[name]={texture,width,height,bytes:Math.ceil(width*height*bytes*4/3)}
   }
   function upload(name,img,format=gl.SRGB8_ALPHA8,flip=false) {
@@ -156,7 +164,21 @@ export function loadSurfaces(gl,light) {
   const id=link(gl,build,{noiseField:11,scars:12})
   const layer=gl.getUniformLocation(id,'layer')
   let scratchSize=0
-  for(const [name,magnitude] of [['timber',.39],['fibre',0],['weave',.82],['leather',.47],['resin',.8]]) {
+  // Each material uses one of the three 2048² grain fields. Keep the
+  // sampler and noise source shared, but fetch only one byte per texel.
+  const array=gl.TEXTURE_2D_ARRAY,planes=bind(units.fibre,array)
+  gl.texStorage3D(array,12,gl.R8,2048,2048,3)
+  const slots=[gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1,gl.COLOR_ATTACHMENT2]
+  for(let i=0;i<3;i++)gl.framebufferTextureLayer(gl.FRAMEBUFFER,slots[i],planes,0,i)
+  gl.drawBuffers(slots)
+  gl.viewport(0,0,2048,2048)
+  gl.useProgram(id)
+  gl.uniform1i(layer,units.fibre)
+  gl.drawArrays(gl.TRIANGLES,0,3)
+  gl.drawBuffers([gl.COLOR_ATTACHMENT0])
+  for(const slot of slots)gl.framebufferTextureLayer(gl.FRAMEBUFFER,slot,null,0,0)
+  complete('fibre',planes,2048,2048,3,array)
+  for(const [name,magnitude] of [['timber',.39],['weave',.82],['leather',.47],['resin',.8]]) {
     const size=units[name]<3?2048:1024
     if(scratchSize!==size){
       gl.activeTexture(gl.TEXTURE0+13)
@@ -165,17 +187,15 @@ export function loadSurfaces(gl,light) {
     }
     const texture=bind(units[name])
     gl.texStorage2D(target,1+Math.log2(size),gl.RGBA8,size,size)
-    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,target,magnitude?scratch:texture,0)
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,target,scratch,0)
     gl.viewport(0,0,size,size)
     gl.useProgram(id)
     gl.uniform1i(layer,units[name])
     gl.drawArrays(gl.TRIANGLES,0,3)
-    if(magnitude){
-      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,target,texture,0)
-      gl.useProgram(gradient)
-      gl.uniform1f(gain,.498*magnitude)
-      gl.drawArrays(gl.TRIANGLES,0,3)
-    }
+    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,target,texture,0)
+    gl.useProgram(gradient)
+    gl.uniform1f(gain,.498*magnitude)
+    gl.drawArrays(gl.TRIANGLES,0,3)
     complete(name,texture,size,size)
   }
   gl.bindFramebuffer(gl.FRAMEBUFFER,null)

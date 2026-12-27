@@ -22,6 +22,30 @@ function examine() {
   ok(tex.aniso===(ext?gl.getParameter(ext.MAX_TEXTURE_MAX_ANISOTROPY_EXT):1),'Filtering')
   ok(room.cellar.instances===149,'Bottle batch')
   report.bottleLabels=room.cellar.instances
+  // Each channel is now an independent R8 slice. Check the last level
+  // as well as the original size to catch incomplete array mip chains.
+  const grain=tex.maps.fibre
+  ok(grain.width===2048 && grain.height===2048 && grain.bytes<=16*1024*1024,'Grain storage')
+  {
+    const before=gl.getParameter(gl.READ_FRAMEBUFFER_BINDING),fb=gl.createFramebuffer()
+    const sample=new Uint8Array(4)
+    report.grain=[]
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,fb)
+    try{
+      for(let slice=0;slice<3;slice++){
+        gl.framebufferTextureLayer(gl.READ_FRAMEBUFFER,gl.COLOR_ATTACHMENT0,grain.texture,11,slice)
+        ok(gl.checkFramebufferStatus(gl.READ_FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE,'Grain target '+slice)
+        gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,sample)
+        ok(gl.getError()===gl.NO_ERROR && sample[0]>100 && sample[0]<240,'Grain mip '+slice)
+        report.grain.push(sample[0])
+      }
+      const [linen,plaster,ash]=report.grain
+      ok(plaster<linen && linen<ash,'Grain channels')
+    }finally{
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER,before)
+      gl.deleteFramebuffer(fb)
+    }
+  }
   // A single invalid reflection texel can reach every distant object
   // through mip generation. Check all six final mip levels before play.
   if(gl.getExtension('EXT_color_buffer_float')){

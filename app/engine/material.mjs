@@ -100,7 +100,8 @@ export function surfaceShader(kind) {
   const felt=kind==='rails'||kind==='bed'
   const symbol='#define '+kind.toUpperCase()+'\n'
   return symbol+frameSource+vary+`
-  uniform sampler2D timber, fibre, weave, leather, baked;
+  uniform sampler2D timber, weave, leather, baked;
+  uniform highp sampler2DArray fibre;
   `+(felt?bedLighting:lighting)+`
   void main(){
     int kind=int(params.x);
@@ -125,7 +126,7 @@ export function surfaceShader(kind) {
     vec3 relief=vec3(.5);
     float gain=0.;
     ${felt?`
-      float grain=texture(fibre,coord,-.32).r;
+      float grain=texture(fibre,vec3(coord,0.),-.32).r;
       relief=texture(weave,coord*2.53,-.24).rgb;
       color*=grain/.68*(.887+.16*relief.b);
       gain=1.28;`:`
@@ -135,14 +136,14 @@ export function surfaceShader(kind) {
         color*=pow(wood.a/.68,1.43);
         gain=.36;
       }else if(kind==2 || kind==3){
-        float grain=texture(fibre,coord,-.32).g;
+        float grain=texture(fibre,vec3(coord,1.),-.32).r;
         relief=texture(leather,coord*(kind==2?1.7:1.),-.24).rgb;
         gain=kind==2?1.46:.64;
         color*=grain/.68;
       }
       #ifdef CUE
         if(kind==6){
-          float grain=texture(fibre,coord,-.32).b;
+          float grain=texture(fibre,vec3(coord,2.),-.32).r;
           relief=texture(timber,coord,-.24).rgb;
           gain=.44;
           color*=grain/.78;

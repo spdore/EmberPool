@@ -73,7 +73,8 @@ void main(){
 }`
 const fragment=`
 uniform vec4 sizeTime;
-uniform sampler2D fibre,weave,artwork;
+uniform sampler2D weave,artwork;
+uniform highp sampler2DArray fibre;
 in vec3 N;
 in vec2 st;
 flat in vec3 color;
@@ -81,7 +82,7 @@ flat in float kind;
 out vec4 pixel;
 void main(){
   vec3 c=color,n=normalize(N);
-  if(kind==6.)c*=texture(fibre,st.yx*vec2(2.8,.23)).b/.76;
+  if(kind==6.)c*=texture(fibre,vec3(st.yx*vec2(2.8,.23),2.)).r/.76;
   if(kind==15.){
     if(st.y>.16 && st.y<.79)c=texture(artwork,(vec2(2192.,1370.)+vec2(st.x,(.79-st.y)/.63)*vec2(768.,192.))/vec2(3200.,1600.)).rgb;
     if(min(abs(st.y-.1),abs(st.y-.87))<.017)c=vec3(.62,.37,.105);
