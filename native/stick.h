@@ -36,6 +36,28 @@ static void pose_cue(void){
     play.draw_cue=alpha>.001;
 }
 static V3 three(const float *p){return v3(p[0],p[1],p[2]);}
+// Intersect the horizontal patch with the bottom of the frustum in world
+// space. Dividing a corner behind the lens by the near distance would
+// turn a thin shadow into a full-screen update at cushion height.
+static Region visible_cloth(double x0,double x1,double z0,double z1){
+    Region b=no_region();
+    V3 edge=add3(mul3(lens.forward,1.+lens.shift),mul3(lens.up,lens.sy));
+    double base=dot3(edge,lens.eye)-.00001;
+    V3 v[]={v3(x0,0,z0),v3(x0,0,z1),v3(x1,0,z1),v3(x1,0,z0)};
+    V3 a=v[3];
+    double da=lens.ortho?1.:dot3(edge,a)-base;
+    for(int i=0;i<4;i++){
+        V3 p=v[i];
+        double d=lens.ortho?1.:dot3(edge,p)-base;
+        if(d>=0.)include_point(&b,p.x,0,p.z,0);
+        if((da>=0.)!=(d>=0.)){
+            V3 q=add3(a,mul3(sub3(p,a),da/(da-d)));
+            include_point(&b,q.x,0,q.z,0);
+        }
+        a=p;da=d;
+    }
+    return b;
+}
 static D3D12_RECT shadow_bounds(void){
     if(gpu_data[25]>=4.f)return (D3D12_RECT){0};
     // The shaft casts a Gaussian footprint on the cloth, cut at <1/2^24.
@@ -48,9 +70,7 @@ static D3D12_RECT shadow_bounds(void){
         double a=fmax(fmin(p.x,q.x)-k,-t->w-.11),c=fmin(fmax(p.x,q.x)+k,t->w+.11);
         double d=fmax(fmin(p.z,q.z)-k,-t->l-.11),e=fmin(fmax(p.z,q.z)+k,t->l+.11);
         if(a>c||d>e)continue;
-        Region part=no_region();
-        include_point(&part,a,0,d,0);include_point(&part,a,0,e,0);
-        include_point(&part,c,0,d,0);include_point(&part,c,0,e,0);
+        Region part=visible_cloth(a,c,d,e);
         if(cache.track)include_tiles(cache.shadow,footprint(part));
         b.x0=fmin(b.x0,part.x0);b.x1=fmax(b.x1,part.x1);
         b.y0=fmin(b.y0,part.y0);b.y1=fmax(b.y1,part.y1);
@@ -91,6 +111,7 @@ static void chalk_overlay(void){
     if(t>=1.2||play.phase!=AIMING)return;
     float k=(float)fmin(screen_w/7.8,screen_h/5.2);
     float info[]={2.f*k/screen_w,2.f*k/screen_h,t,ease(t/.19)*(1.-ease((t-.925)/.275))};
+    cache.depth_dirty=1;
     CMD(ClearDepthStencilView,descriptor(&dsvs,depth_target),D3D12_CLEAR_FLAG_DEPTH,1.f,0,0,NULL);
     constants(info,20,4);
     float block=0;

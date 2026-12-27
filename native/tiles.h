@@ -18,7 +18,7 @@ static struct {
     TileRect ball[22];
     float objects[304-32];
     RectStamp spans[MAX_ROWS*((MAX_COLS+1)/2)];
-    int w,h,ready,track,cols,rows,age,enabled,baked_bodies;
+    int w,h,ready,track,cols,rows,age,enabled,baked_bodies,depth_dirty;
     float pose[24];
     unsigned hits,misses;
 } cache;
@@ -164,7 +164,9 @@ static unsigned tile_spans(const TileMask other){
 static void restore_tiles(void){
     unsigned count=tile_spans(cache.mask);
     target(4,0,gpu_w,gpu_h,0);
-    draw_dynamic(RESTORE,cache.spans,count);
+    // With stationary spheres only chalk writes depth after the snapshot.
+    int color_only=cache.baked_bodies && !cache.depth_dirty && coverage==1;
+    draw_dynamic(color_only?RESTORE_COLOR:RESTORE,cache.spans,count);
 }
 // A swap buffer may be several frames old. Restore its own previous footprint
 // plus today's. The three-sample margin in mark covers neighbour taps.
@@ -223,6 +225,7 @@ static void room_or_cache(void){
         }
         cache.misses++;
     }
+    cache.depth_dirty=0;
     if(cache.track)memcpy(cache.mask,cache.shadow,cache.rows*sizeof(cache.mask[0]));
 }
 #endif

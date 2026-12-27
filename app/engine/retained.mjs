@@ -20,8 +20,16 @@ void main(){
   pixel=texelFetch(cleanColor,at,0);
   gl_FragDepth=texelFetch(cleanDepth,at,0).r;
 }`
+// With the opaque rack in the saved image, every subsequent layer
+// reads depth but leaves it unchanged. Do not fetch or export D32F.
+export const restoreColor=`
+uniform sampler2D cleanColor;
+out vec4 pixel;
+void main(){
+  pixel=texelFetch(cleanColor,ivec2(gl_FragCoord.xy),0);
+}`
 const { min }=Math
-export function background(gl,restore) {
+export function background(gl,restore,colorPass) {
   const vao=gl.createVertexArray(),buf=gl.createBuffer()
   gl.bindVertexArray(vao)
   gl.bindBuffer(gl.ARRAY_BUFFER,buf)
@@ -30,7 +38,7 @@ export function background(gl,restore) {
   gl.vertexAttribDivisor(0,1)
   gl.bindVertexArray(null)
   let fbo,color,depth,width,height,hdr,damage,prior,age=0,cacheable,depthFormat,textureCache
-  let resolved,image,repeated=false,bodies=false
+  let resolved,image,repeated=false,bodies=false,depthDirty=false
   let lastMain,lastTop,hadCue,animated
   const pose=new Float32Array(frameFloats),model=new Float32Array(16)
   const stats={hits:0,captures:0,repeats:0,bytes:0,enabled:true}
@@ -181,7 +189,11 @@ export function background(gl,restore) {
     if(age===2) {
       // All 22 skip bits fit exactly in the unused FP32 lane of state.
       view[34]=damage.balls(view,unchanged)
-      if(textureCache){
+      if(textureCache && bodies && !depthDirty && colorPass){
+        gl.disable(gl.DEPTH_TEST)
+        tiles(colorPass,false)
+        gl.enable(gl.DEPTH_TEST)
+      }else if(textureCache){
         gl.depthFunc(gl.ALWAYS)
         tiles(restore,false)
         gl.depthFunc(gl.LESS)
@@ -192,6 +204,7 @@ export function background(gl,restore) {
       }
       stats.hits++
     }
+    depthDirty=false
     damage.start(view,age===2)
     return age===2
   }
@@ -221,5 +234,6 @@ export function background(gl,restore) {
     }
   }
   return {begin,resize,save,present,stats,get repeated(){return repeated},get bodies(){return bodies},
+    invalidateDepth(){depthDirty=true},
     get tracked(){return age?damage:null},get damage(){return damage}}
 }

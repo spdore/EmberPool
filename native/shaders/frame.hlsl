@@ -36,3 +36,6 @@ Restore ps_restore(float4 pos:SV_Position) {
     outp.depth=cacheZ.Load(at);
     return outp;
 }
+float4 ps_restore_color(float4 pos:SV_Position):SV_Target {
+    return cacheRGB.Load(int3(int2(pos.xy),0));
+}

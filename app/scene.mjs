@@ -269,6 +269,7 @@ export function render(g,s,delta){
   }
   if(chalking){
     rubTip(s.time-s.chalkAt,viewport.width,viewport.height)
+    frame.base.invalidateDepth()
     damaged?.all()
   }
   frame.finish()

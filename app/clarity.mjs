@@ -1,5 +1,5 @@
 import { fullScreen, program, link } from './engine/gpu.mjs'
-import { background, tileVertex, restoreTile } from './engine/retained.mjs'
+import { background, tileVertex, restoreTile, restoreColor } from './engine/retained.mjs'
 
 export function frameSize(width,height,ratio,limit){
   const w=Math.max(1,Math.round(width*ratio)), h=Math.max(1,Math.round(height*ratio))
@@ -48,7 +48,8 @@ export function createFrame(gl,viewport) {
   const partial=link(gl,program(gl,'HDR tiles',tileVertex,resolve),{source:0})
   const fbo=gl.createFramebuffer()
   const restore=link(gl,program(gl,'Restore scene',tileVertex,restoreTile),{cleanColor:14,cleanDepth:15})
-  const base=background(gl,restore)
+  const colorPass=link(gl,program(gl,'Restore colour',tileVertex,restoreColor),{cleanColor:14})
+  const base=background(gl,restore,colorPass)
   let target, depth, depthFormat, scale, ratio, hdr, width, height, w, h
   const fences=[null,null]
   let slot=0
