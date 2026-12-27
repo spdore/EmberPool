@@ -9,9 +9,10 @@ const [candidate='work/bin/Ember.exe',source=candidate]=process.argv.slice(2)
 const sizes=(env.BENCH_RES||'1197x723,2560x1440').split(',')
 const modes=(env.GAME_MODES||'eight,sn').split(',')
 const hud=env.BENCH_HUD!=='0',sse2=env.TEST_SSE2==='1'
+const strokes=env.TEST_STROKES==='1'
 assert(sizes.every(s=>/^\d+x\d+$/.test(s)))
 assert(modes.every(s=>s==='eight'||s==='sn'))
-const result={source:path.basename(source),candidate:path.basename(candidate),hud,sse2,runs:[]}
+const result={source:path.basename(source),candidate:path.basename(candidate),hud,sse2,strokes,runs:[]}
 fs.mkdirSync('work/reports',{recursive:true})
 fs.mkdirSync('work/native',{recursive:true})
 let bad=0,total=0
@@ -19,6 +20,7 @@ for(const size of sizes)for(const mode of modes){
   const [w,h]=size.split('x').map(Number)
   function capture(reference,frame){
     const args=['--test','--replay','--size='+size]
+    if(strokes)args.push('--strokes')
     if(reference)args.push('--all','--uncached','--full-resolve')
     if(!reference&&sse2)args.push('--sse2')
     if(hud)args.push('--hud')
@@ -41,12 +43,15 @@ for(const size of sizes)for(const mode of modes){
     assert.equal(hashes.length,Number(count))
     assert.ok(hashes.length>=200 && new Set(hashes.map(x=>x.slice(-33))).size>100)
     if(reference)assert.equal(Number(hits),0)
-    return {hashes,hits:Number(hits)}
+    const restored=strokes?Number(log.match(/Strokes: 4, restored from underlay: (\d+)/)?.[1]):0
+    assert.ok(Number.isFinite(restored))
+    if(strokes && !reference && w*h*4<=18000000 && w<=2560 && h<=1440)assert.ok(restored>0)
+    return {hashes,hits:Number(hits),restored}
   }
   const a=capture(true),b=capture(false)
   assert.equal(a.hashes.length,b.hashes.length)
   const errors=a.hashes.map((x,i)=>x===b.hashes[i]?-1:i).filter(x=>x!==-1)
-  const run={size,mode,frames:a.hashes.length,reused:b.hits,errors}
+  const run={size,mode,frames:a.hashes.length,reused:b.hits,restored:b.restored,errors}
   if(w*h*4<=18000000)assert(run.reused>100)
   if(errors.length&&!bad){
     const frame=errors[0],ref=capture(true,frame),output=capture(false,frame)

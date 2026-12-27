@@ -197,6 +197,7 @@ static void run(LPWSTR args,double start){
     kernel=select_kernel(wcsstr(args,L"--sse2")?1:2);
     use_frustum=!wcsstr(args,L"--all");
     cache.enabled=!wcsstr(args,L"--uncached")&&!wcsstr(args,L"--profile");
+    cache.skip_underlay=headless && wcsstr(args,L"--no-underlay")!=NULL;
     if(headless)diagnostic_rate=wcsstr(args,L"--vrs2")?2:wcsstr(args,L"--vrs1")?1:0;
     if(wcsstr(args,L"--msaa"))coverage=4;
     if(wcsstr(args,L"--native"))samples=1;

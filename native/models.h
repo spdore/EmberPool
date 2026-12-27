@@ -21,6 +21,7 @@ static SurfaceRun runs[8*COUNT(bounds_pool)];
 static unsigned run_count;
 static size_t pool_cursor,static_len;
 static const size_t static_size=4u<<20;
+#define MESH_READ (D3D12_RESOURCE_STATE_INDEX_BUFFER|D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER)
 static uint8_t *static_writer;
 static Resource *static_geom;
 static uint64_t first_address;
@@ -99,7 +100,7 @@ static void geometry_init(void) {
     upload_unmap(upload);
     static_writer=NULL;
     CMD(CopyBufferRegion,static_geom,0,upload,0,static_len);
-    change(static_geom,COPY_IN,D3D12_RESOURCE_STATE_INDEX_BUFFER|D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+    change(static_geom,COPY_IN,MESH_READ);
     log_line("Static VB+IB %zu, instance bounds %zu, bottles %d x %d triangles",static_len,
       pool_cursor*sizeof(Bounds8),geometry.bottles.all,geometry.bottles.count/3);
 }

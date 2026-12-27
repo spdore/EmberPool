@@ -11,11 +11,18 @@ typedef struct {float x0,y0,x1,y1,pad[4];} RectStamp;
 typedef struct {double x0,y0,x1,y1;} Region;
 typedef uint64_t TileMask[MAX_ROWS][ROW_WORDS];
 typedef struct {uint64_t bits[ROW_WORDS]; int bottom,top;} TileRect;
+typedef struct {
+    D3D12_BOX box;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT at;
+} UnderBall;
 static struct {
     Image color,depth;
     TileMask mask,shown[BACKBUFFERS],shadow;
     unsigned valid,live;
     TileRect ball[22];
+    UnderBall under[22];
+    unsigned saved,restored;
+    int skip_underlay;
     float objects[304-32];
     RectStamp spans[MAX_ROWS*((MAX_COLS+1)/2)];
     int w,h,ready,track,cols,rows,age,enabled,baked_bodies,depth_dirty;
@@ -25,6 +32,7 @@ static struct {
 static void reset_cache(int w,int h){
     RELEASE(cache.color.r);RELEASE(cache.depth.r);
     cache.ready=cache.age=cache.track=cache.valid=cache.baked_bodies=0;
+    cache.saved=0;
     cache.w=w;cache.h=h;
     cache.cols=(w+TILE-1)/TILE;
     cache.rows=(h+TILE-1)/TILE;
@@ -139,17 +147,62 @@ static void refresh_balls(void){
     }while(keep && before!=keep);
     gpu_data[34]=(float)keep;
 }
+// Keep an exact copy of the bare pixels hidden by the balls in the unused
+// tail of the geometry buffer. This costs no additional GPU allocation.
+// Depth is always copied as a whole surface, before rasterizing the balls.
+static unsigned plan_underlay(void){
+    if(!cache.baked_bodies || coverage!=1 || cache.skip_underlay)return 0;
+    size_t offset=static_len;
+    unsigned count=0;
+    for(unsigned mask=cache.live;mask;mask&=mask-1){
+        const float *p=gpu_data+40+4*__builtin_ctz(mask);
+        Region b=no_region();
+        include_point(&b,p[0],p[1],p[2],p[3]);
+        UINT x0=(UINT)clampd(floor(b.x0-3.),0,gpu_w),x1=(UINT)clampd(ceil(b.x1+3.),0,gpu_w);
+        UINT y0=(UINT)clampd(floor(gpu_h-b.y1-3.),0,gpu_h),y1=(UINT)clampd(ceil(gpu_h-b.y0+3.),0,gpu_h);
+        if(x0>=x1 || y0>=y1)continue;
+        offset=ALIGN_SIZE(offset,D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
+        UINT pitch=ALIGN_SIZE((x1-x0)*8,D3D12_TEXTURE_DATA_PITCH_ALIGNMENT);
+        size_t end=offset+(size_t)pitch*(y1-y0);
+        if(end>static_size)return 0;
+        cache.under[count++]=(UnderBall){{x0,y0,0,x1,y1,1},{offset,{scene_color.format,x1-x0,y1-y0,1,pitch}}};
+        offset=end;
+    }
+    return count;
+}
+static void transfer_underlay(int save){
+    State state=save?COPY_IN:COPY_OUT;
+    change(static_geom,MESH_READ,state);
+    D3D12_TEXTURE_COPY_LOCATION image={.pResource=save?scene_color.r:cache.color.r,.Type=D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
+    D3D12_TEXTURE_COPY_LOCATION patch={.pResource=static_geom,.Type=D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
+    for(unsigned i=0;i<cache.saved;i++){
+        const UnderBall *q=cache.under+i;
+        patch.PlacedFootprint=q->at;
+        if(save)CMD(CopyTextureRegion,&patch,0,0,0,&image,&q->box);
+        else CMD(CopyTextureRegion,&image,q->box.left,q->box.top,0,&patch,NULL);
+    }
+    change(static_geom,state,MESH_READ);
+}
 static void backup_tiles(void){
+    locate_balls();
+    cache.saved=plan_underlay();
+    if(!cache.saved && cache.baked_bodies)quads(BALL,(int)gpu_data[32]);
     change(scene_color.r,COLOR_WRITES,COPY_OUT);
     change(scene_depth.r,DEPTH_WRITES,COPY_OUT);
-    change(cache.color.r,SAMPLING,COPY_IN);
     change(cache.depth.r,SAMPLING,COPY_IN);
-    CMD(CopyResource,cache.color.r,scene_color.r);
     CMD(CopyResource,cache.depth.r,scene_depth.r);
-    change(cache.color.r,COPY_IN,SAMPLING);
     change(cache.depth.r,COPY_IN,SAMPLING);
-    change(scene_color.r,COPY_OUT,COLOR_WRITES);
     change(scene_depth.r,COPY_OUT,DEPTH_WRITES);
+    if(cache.saved){
+        transfer_underlay(1);
+        change(scene_color.r,COPY_OUT,COLOR_WRITES);
+        quads(BALL,(int)gpu_data[32]);
+        change(scene_color.r,COLOR_WRITES,COPY_OUT);
+    }
+    change(cache.color.r,SAMPLING,COPY_IN);
+    CMD(CopyResource,cache.color.r,scene_color.r);
+    change(cache.color.r,COPY_IN,SAMPLING);
+    change(scene_color.r,COPY_OUT,COLOR_WRITES);
 }
 // Both targets share the same clip space. Each tile is an even number
 // of source samples across, so downsampling never splits an output pixel.
@@ -221,7 +274,14 @@ static void prepare_tiles(int aiming) {
     if(cache.age<2)cache.baked_bodies=cache.age==1 && aiming;
     else if(cache.baked_bodies && memcmp(cache.objects,gpu_data+32,sizeof cache.objects)){
         cache.baked_bodies=0;
-        cache.age=1;
+        if(cache.saved){
+            change(cache.color.r,SAMPLING,COPY_IN);
+            transfer_underlay(0);
+            change(cache.color.r,COPY_IN,SAMPLING);
+            mark_balls(cache.live);
+            cache.restored++;
+            cache.saved=0;
+        }else cache.age=1; // Extreme close-up or diagnostic MSAA.
     }
     cache.track=cache.age>0;
     if(cache.track)memset(cache.shadow,0,cache.rows*sizeof(cache.shadow[0]));
@@ -234,15 +294,15 @@ static void room_or_cache(void){
         refresh_balls();
         upload_frame();
         restore_tiles();
+        // Chalk clears all depth. Restore the stationary sphere depths
+        // once, using the already restored bare-table depth as the test.
+        if(cache.baked_bodies && cache.saved && cache.depth_dirty)
+            quads(BALL,(int)gpu_data[32]);
         cache.hits++;
     }else {
         upload_frame();
         static_scene();
-        if(cache.age==1){
-            if(cache.baked_bodies)quads(BALL,(int)gpu_data[32]);
-            backup_tiles();
-            locate_balls();
-        }
+        if(cache.age==1)backup_tiles();
         cache.misses++;
     }
     cache.depth_dirty=0;
