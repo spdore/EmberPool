@@ -1,4 +1,5 @@
 #include "kernel.h"
+#include "regions.h"
 #include <stdio.h>
 #include <assert.h>
 #include <time.h>
@@ -24,6 +25,49 @@ static float randf(void){
     return (float)(int32_t)seed/2147483648.f;
 }
 static Bounds8 blocks[260];
+static void check_regions(void){
+    static TileMask a,b,found;
+    static RectStamp out[MAX_SPANS];
+    for(int t=0;t<800;t++){
+        int cols=t<4?MAX_COLS:t%MAX_COLS+1,rows=t<4?MAX_ROWS:t%MAX_ROWS+1;
+        int words=(cols+63)/64;
+        for(int y=0;y<rows;y++)for(int w=0;w<words;w++){
+            uint64_t live=UINT64_MAX>>((w==words-1)?(64*words-cols):0);
+            randf();
+            a[y][w]=seed;
+            randf();
+            a[y][w]|=(uint64_t)seed<<32;
+            randf();
+            b[y][w]=seed;
+            randf();
+            b[y][w]|=(uint64_t)seed<<32;
+            if(t==0){a[y][w]=UINT64_MAX;b[y][w]=0;}
+            if(t==1){a[y][w]=UINT64_C(0x5555555555555555)<<(y&1);b[y][w]=0;}
+            if(t==2){a[y][w]=0xf;b[y][w]=UINT64_C(0xf)<<60;}
+            if(t==3){a[y][w]=0;b[y][w]=0;}
+            if((t&7)==7 && y){a[y][w]=a[y-1][w];b[y][w]=b[y-1][w];}
+            a[y][w]&=live;b[y][w]&=live;
+            found[y][w]=0;
+        }
+        unsigned n=merge_regions(out,a,b,rows,cols,1,1);
+        assert(n<=MAX_SPANS);
+        if(t==0)assert(n==1);
+        if(t==1)assert(n==MAX_SPANS);
+        if(t==2)assert(n==ROW_WORDS+1);
+        if(t==3)assert(!n);
+        for(unsigned i=0;i<n;i++){
+            RectStamp q=out[i];
+            assert(q.x0>=-1 && q.x0<q.x1 && q.x1<cols && q.y0>=-1 && q.y0<q.y1 && q.y1<rows);
+            for(int y=q.y0+1;y<=q.y1;y++)for(int x=q.x0+1;x<=q.x1;x++){
+                uint64_t bit=UINT64_C(1)<<(x&63);
+                assert(!(found[y][x/64]&bit));
+                found[y][x/64]|=bit;
+            }
+        }
+        for(int y=0;y<rows;y++)for(int w=0;w<words;w++)assert(found[y][w]==(a[y][w]|b[y][w]));
+    }
+    puts("800 overlapping tile masks reconstructed without gaps or duplicate samples");
+}
 static ClipPlane planes[6];
 static uint8_t visible[260],ref[260];
 static void compare(Kernel k){
@@ -124,6 +168,7 @@ static void bench(Kernel k){
     printf("%-10s   pairs %8.2f ns / 22   one moving %8.2f ns / 22   frustum %8.3f us / 2080   neighbours %8.2f ns / 22\n",k.name,pmin,mmin,cmin,bmin);
 }
 int main(void) {
+    check_regions();
     for(int level=0;level<=2;level++){
         Kernel k=select_kernel(level);
         if(level>0 && k.pairs==select_kernel(level-1).pairs)break;

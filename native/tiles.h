@@ -4,12 +4,8 @@
 // Screen coordinates are bottom-up in clip space. The fragment shader reads
 // native D32F and RGBA16F samples at exactly the same integer coordinates.
 #define TILE 64
-#define MAX_COLS 192
-#define MAX_ROWS 144
-#define ROW_WORDS (MAX_COLS/64)
-typedef struct {float x0,y0,x1,y1,pad[4];} RectStamp;
+#include "regions.h"
 typedef struct {double x0,y0,x1,y1;} Region;
-typedef uint64_t TileMask[MAX_ROWS][ROW_WORDS];
 typedef struct {uint64_t bits[ROW_WORDS]; int bottom,top;} TileRect;
 typedef struct {
     D3D12_BOX box;
@@ -25,7 +21,7 @@ static struct {
     size_t patch_bytes;
     int skip_underlay;
     float objects[304-32];
-    RectStamp spans[MAX_ROWS*((MAX_COLS+1)/2)];
+    RectStamp spans[MAX_SPANS];
     int w,h,ready,track,cols,rows,age,enabled,baked_bodies,depth_dirty;
     float pose[24];
     unsigned hits,misses;
@@ -260,29 +256,7 @@ static void backup_tiles(void){
 // Both targets share the same clip space. Each tile is an even number
 // of source samples across, so downsampling never splits an output pixel.
 static unsigned tile_spans(const TileMask other){
-    unsigned count=0;
-    float sx=2.f*TILE/gpu_w,sy=2.f*TILE/gpu_h;
-    for(int y=0;y<cache.rows;y++){
-        for(int w=0;w<ROW_WORDS;w++){
-            uint64_t mask=cache.mask[y][w]|other[y][w];
-            while(mask){
-                // Enumerate occupied runs only. Clearing a run needs no
-                // shift by 64, even at the right edge of a full word.
-                int first=__builtin_ctzll(mask);
-                uint64_t next=mask+(UINT64_C(1)<<first);
-                int end=next?__builtin_ctzll(next):64;
-                mask&=next;
-                float x0=(64*w+first)*sx-1,x1=(64*w+end)*sx-1;
-                RectStamp *last=count?cache.spans+count-1:NULL;
-                if(last && last->x0==x0 && last->x1==x1 && last->y1==y*sy-1){
-                    last->y1=(y+1)*sy-1;
-                    continue;
-                }
-                cache.spans[count++]=(RectStamp){x0,y*sy-1,x1,(y+1)*sy-1,{0}};
-            }
-        }
-    }
-    return count;
+    return merge_regions(cache.spans,cache.mask,other,cache.rows,cache.cols,2.f*TILE/gpu_w,2.f*TILE/gpu_h);
 }
 static void restore_tiles(void){
     unsigned count=tile_spans(cache.mask);

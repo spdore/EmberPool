@@ -5,7 +5,8 @@ export function coverage(width,height,tile=96) {
   const nx=ceil(width/tile),ny=ceil(height/tile)
   const stride=ceil(nx/32),cells=new Uint32Array(stride*ny)
   const previous=new Uint32Array(cells.length)
-  const spans=new Float32Array(nx*ny*4)
+  const rects=new Int32Array(4*ceil(nx/2)*ny),last=new Int32Array(nx)
+  const spans=new Float32Array(rects.length)
   let eye,loX,loY,hiX,hiY
   function start(view,reuse=false) {
     eye=view
@@ -226,7 +227,8 @@ export function coverage(width,height,tile=96) {
     mark()
   }
   function regions(visit,union=false){
-    let x0,y0,x1,y1
+    let n=0
+    last.fill(-1)
     for(let y=0;y<ny;y++){
       let start=-1
       for(let k=0;k<stride;k++){
@@ -240,19 +242,24 @@ export function coverage(width,height,tile=96) {
           if(start<0)start=left
           // Join runs crossing a word boundary before merging equal rows.
           if(!next && k+1<stride && ((cells[i+1]|(union?previous[i+1]:0))&1))break
-          const right=min(width,tile*end)
-          if(x0!==tile*start || x1!==right || y1!==tile*y){
-            if(y1)visit(x0,y0,x1,y1)
-            x0=tile*start
-            x1=right
-            y0=tile*y
+          // Runs with the same left and right edges can continue even
+          // when another run was emitted between them in the last row.
+          const prev=last[start]
+          if(prev>=0 && rects[prev+2]===end && rects[prev+3]===y){
+            rects[prev+3]=y+1
+          }else{
+            last[start]=n
+            rects[n++]=start
+            rects[n++]=y
+            rects[n++]=end
+            rects[n++]=y+1
           }
           start=-1
-          y1=min(height,tile*(y+1))
         }
       }
     }
-    if(y1)visit(x0,y0,x1,y1)
+    for(let i=0;i<n;i+=4)
+      visit(tile*rects[i],tile*rects[i+1],min(width,tile*rects[i+2]),min(height,tile*rects[i+3]))
   }
   let count=0
   function append(x,y,right,top){

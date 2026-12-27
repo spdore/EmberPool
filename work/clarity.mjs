@@ -69,6 +69,21 @@ test('sparse damage joins 32-bit runs and retains the partial last tile',()=>{
   assert.deepEqual(row(false),[[0,0,width,height]])
 })
 
+test('non-adjacent columns merge up through successive rows and stop at gaps',()=>{
+  const view=new Float32Array(frameFloats)
+  writeCamera(view,projection([0,2,0],[0,-1,0],[0,0,-1],1,16,true))
+  const area=coverage(4096,256,64)
+  area.start(view)
+  for(const x of [0,3,31,32,63])for(const y of [0,1,2,3]){
+    if(x===3 && y===2)continue
+    area.effect([x*.5-15.75,.75-.5*y,1,-1])
+  }
+  const list=[]
+  area.regions((...r)=>list.push(r))
+  assert.deepEqual(list,[[0,0,64,256],[192,0,256,128],[1984,0,2112,256],[4032,0,4096,256],[192,192,256,256]])
+  assert.equal(area.pack(),5)
+})
+
 test('restoring one contact also repairs overlapping neighbours up to slot 21',()=>{
   const v=new Float32Array(frameFloats)
   writeCamera(v,projection([0,2,0],[0,-1,0],[0,0,-1],1,2,true))
