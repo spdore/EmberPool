@@ -7,6 +7,29 @@ import { underlay } from '../app/engine/underlay.mjs'
 import { pageLayout,pageSize } from '../app/engine/pages.mjs'
 import { frameFloats } from '../app/engine/gpu.mjs'
 import { projection, writeCamera } from '../app/engine/camera.mjs'
+import { orbitBudget } from '../app/engine/orbit.mjs'
+
+test('only sustained camera pressure selects temporal samples, recovery waits for rest',()=>{
+  const choose=orbitBudget()
+  for(let i=0;i<90;i++)assert.equal(choose(false,50),false)
+  for(const ms of [120,16,17,16,17,50,16,16,16,16,16,16,16,16])assert.equal(choose(true,ms),false)
+  assert.equal(choose(true,33),false)
+  assert.equal(choose(true,33),true)
+  for(let i=0;i<60;i++)assert.equal(choose(true,6),true)
+  assert.equal(choose(false,6),false)
+  assert.equal(choose(true,6),true)
+  for(let i=0;i<30;i++)assert.equal(choose(false,6),false)
+  assert.equal(choose(true,6),false)
+})
+
+test('alternating delayed callbacks activate the motion path without oscillating on 60 Hz',()=>{
+  const choose=orbitBudget()
+  for(let i=0;i<120;i++)assert.equal(choose(true,1000/60),false)
+  for(const ms of [33,16,33,16,33])choose(true,ms)
+  for(let i=0;i<120;i++)assert.equal(choose(true,1000/60),true)
+  assert.equal(choose(false,50),false)
+  assert.equal(choose(true,40),true)
+})
 
 test('shaft tiles enclose perpendicular contacts and both end caps at every elevation',()=>{
   const w=5120,h=2880,view=new Float32Array(frameFloats),area=coverage(w,h,64)
@@ -329,8 +352,8 @@ test('4K static frames resolve the existing colour without a second framebuffer'
     bindFramebuffer:noop,useProgram:p=>passes.push(p),drawArrays:noop
   })
   const table={},view=new Float32Array(frameFloats)
-  const draw=(moving=false)=>{
-    const reused=cache.begin(view,table,null,null,null,moving)
+  const draw=(moving=false,discard=false)=>{
+    const reused=cache.begin(view,table,null,null,null,moving,false,false,discard)
     assert.equal(cache.tracked,null)
     assert.equal(reused,cache.repeated)
     cache.present('full','tiles',3840,2160)
@@ -344,12 +367,15 @@ test('4K static frames resolve the existing colour without a second framebuffer'
   assert.equal(draw(),true)
   view[0]=1 // camera moves
   assert.equal(draw(),false)
+  assert.equal(cache.cameraChanged,true)
+  assert.equal(draw(false,true),false) // never present an incomplete supersampled surface
+  assert.equal(cache.cameraChanged,false)
   assert.equal(draw(true),false)
   assert.equal(draw(),false) // first clean frame after an effect
   assert.equal(draw(),true)
   cache.resize(7680,4320,false)
   assert.equal(draw(),false)
-  assert.deepEqual(passes,Array(9).fill('full'))
+  assert.deepEqual(passes,Array(10).fill('full'))
   assert.equal(cache.stats.bytes,0)
   assert.equal(cache.stats.captures,0)
 })

@@ -122,7 +122,8 @@ void main(){
     float aa=max(.0001,.5*fwidth(p.z));
     float badge=smoothstep(.89157-aa,.89157+aa,abs(p.z));
     vec2 text=vec2(p.x*sign(p.z),-p.y)*.9+.5;
-    vec2 dx=dFdx(text)*.209,dy=dFdy(text)*.209;
+    float footprint=.209*exp2(front.w);
+    vec2 dx=dFdx(text)*footprint,dy=dFdy(text)*footprint;
     if(badge>0.){
       vec2 cell=vec2(mod(number-1.,4.),floor((number-1.)*.25));
       float ink=textureGrad(digits,(cell+clamp(text,.01,.99))*.25,dx,dy).r;

@@ -8,6 +8,9 @@ Run the following checks from the project root.
 - `node online/test.mjs` opens two Chrome pages against a temporary local server. An optional URL uses an existing deployment. Leave TEST_LOCAL_ASSETS unset for a full network test.
 - `node online/match-test.mjs` runs two full WebSocket matches with accelerated timers on an isolated local server. It checks matching snapshots, votes, switching games and replay.
 - `node online/meter-test.mjs` counts completed GPU fences independently of the readout and exercises both aiming and live shots. Set `METER_SIZE` to an output size such as `2560x1440`.
+- `node online/orbit-test.mjs` drives a right-button camera sweep and checks the transition back to a stationary view. It briefly delays animation callbacks to exercise the slow path, then removes the delay before sampling. It accepts the same output size and an optional deployment URL.
+
+Moving cameras normally use the same 2×2 supersampling as stationary play. After sustained frame misses the renderer spreads four subpixel positions across successive full-resolution frames, reprojecting visible surfaces using camera pose and depth. This changes the sampling of fine edges in motion. The first stationary frame rebuilds all four samples before the renderer can reuse any tiles. Both paths draw the same scene, materials, lights and balls. The P key only controls the performance meter and uncapped scheduling.
 
 The room owner chooses the rules and shares the six-digit code. The server accepts shots only from the current seat and computes the result. Browsers animate the accepted shot locally and apply the server snapshot after it stops. The server does not receive local camera controls or trajectory previews. Local display settings are not access controls.
 

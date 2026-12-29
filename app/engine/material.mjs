@@ -181,7 +181,7 @@ export function surfaceShader(kind) {
     pixel=vec4(rgb,opacity);
   }`
 }
-export const posterShader=vary+`
+export const posterShader=frameSource+vary+`
   uniform sampler2D artwork;
   void main(){
     int k=int(params.x)-8;
@@ -189,7 +189,7 @@ export const posterShader=vary+`
     if(k==4)uv=vec2(16.,1072.)+p*vec2(2048.,512.);
     else if(k==5)uv=vec2(2192.,1168.)+p*vec2(768.,128.);
     else uv=vec2(16.+float(k)*800.,16.)+p*vec2(768.,1024.);
-    vec4 texel=texture(artwork,uv/vec2(3200.,1600.));
+    vec4 texel=texture(artwork,uv/vec2(3200.,1600.),front.w);
     if(texel.a<.035)discard;
     pixel=vec4(pigment.rgb*texel.rgb,texel.a);
   }
@@ -198,7 +198,9 @@ export const bottleVertex=frameSource+meshIn+placementShader+`
   out vec3 tint,cap,N,V;
   out vec4 wrap;
   out float warm;
+  flat out float footprintScale;
   void main(){
+    footprintScale=exp2(front.w);
     float glass=mod(finish.x,4.);
     tint=glass<.5?vec3(.45,.074,.008):glass<1.5?vec3(.016,.124,.063):glass<2.5?vec3(.084,.006,.009):vec3(.68,.224,.016);
     cap=finish.x<3.5?vec3(.46,.21,.048):finish.x<7.5?vec3(.32,.017,.005):vec3(.026,.012,.008);

@@ -59,6 +59,7 @@ out vec4 pixel;
 in vec3 tint, cap, N, V;
       in vec4 wrap;
       in float warm;
+      flat in float footprintScale;
       uniform sampler2D labels;
       float stripe(float d,float k){return exp2(-k*d*d);}
       void main(){
@@ -69,7 +70,7 @@ in vec3 tint, cap, N, V;
         vec2 width=max(fwidth(paper),vec2(.0001));
         vec2 border=clamp(.5+(.5-abs(paper-.5))/width,0.,1.);
         vec2 coord=(wrap.zw+.016+clamp(paper,0.,1.)*.968)*.25;
-        vec2 dx=dFdx(paper)*.242,dy=dFdy(paper)*.242;
+        vec2 dx=dFdx(paper)*(.242*footprintScale),dy=dFdy(paper)*(.242*footprintScale);
         float foot=stripe(h-.061,620.);
         vec3 lamp=vec3(1.,.57,.225);
         float shade=(.24+.62*front+.14*facing);

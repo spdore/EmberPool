@@ -228,7 +228,7 @@ export function render(g,s,delta){
   const chalking=s.phase==='aim' && s.time-s.chalkAt<1.18
   const moving=pulse||chalking?{pulse,chalk:chalking}:null
   const reused=frame.draw(data,deck,stick?transform:null,drawGuide?paths:null,moving,
-    s.phase==='aim')
+    s.phase==='aim',s.phase==='menu'?0:delta*1000)
   gpu.begin(!frame.base.repeated)
   if(frame.base.repeated){
     frame.finish()
@@ -257,7 +257,7 @@ export function render(g,s,delta){
   if(data[25]!==4) {
     blend()
     gl.enable(gl.SCISSOR_TEST)
-    gl.scissor(...frame.base.damage.shade())
+    gl.scissor(...frame.shade())
     gl.depthFunc(gl.EQUAL)
     draw(p.shaftShade,deck.bed)
     gl.depthFunc(gl.LESS)

@@ -47,7 +47,7 @@ export function background(gl,restore,colorPass) {
   let resolved,image,displayTried,repeated=false,bodies=false,depthDirty=false
   let patch,baseColor,baseDepth,side,boxes
   let pages
-  let lastMain,lastTop,hadCue,animated
+  let lastMain,lastTop,hadCue,animated,cameraChanged
   const pose=new Float32Array(frameFloats),model=new Float32Array(16)
   const stats={hits:0,captures:0,repeats:0,bytes:0,enabled:true,saved:0,restored:0,peakPages:0,overflow:0,grows:0}
   function freePatch(){
@@ -212,8 +212,9 @@ export function background(gl,restore,colorPass) {
     for(let i=start;i<end;i++)if(a[i]!==b[i])return false
     return true
   }
-  function begin(view,table,output,cue,paths,moving,stationary,redraw=false) {
-    const same=prior===table && stats.enabled && equal(view,pose,0,24)
+  function begin(view,table,output,cue,paths,moving,stationary,redraw=false,discard=false) {
+    cameraChanged=prior===table && !equal(view,pose,0,20)
+    const same=!discard && !cameraChanged && prior===table && stats.enabled && equal(view,pose,20,24)
     prior=table
     age=cacheable && same?min(2,age+1):0
     // A stationary aim can present the saved image directly. Path uploads
@@ -332,6 +333,6 @@ export function background(gl,restore,colorPass) {
     if(destination)gl.bindFramebuffer(gl.FRAMEBUFFER,null)
   }
   return {begin,resize,saveBare,save,present,stats,get repeated(){return repeated},get bodies(){return bodies},
-    invalidateDepth(){depthDirty=true},
+    invalidateDepth(){depthDirty=true},get cameraChanged(){return cameraChanged},
     get tracked(){return age?damage:null},get damage(){return damage}}
 }
